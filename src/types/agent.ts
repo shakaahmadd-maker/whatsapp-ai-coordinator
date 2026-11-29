@@ -96,6 +96,13 @@ export interface LiveConversationMessage {
   handoffTriggered?: boolean;
 }
 
+export interface ReplyMediaAttachment {
+  name: string;
+  mimeType: string;
+  base64Data: string;
+  isVoiceNote?: boolean;
+}
+
 export interface LiveConversation {
   phone: string;
   channel?: 'whatsapp' | 'website';

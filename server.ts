@@ -1,12 +1,17 @@
 import 'dotenv/config';
+import { execFile } from 'child_process';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import { promisify } from 'util';
 import zlib from 'zlib';
 import { fileURLToPath } from 'url';
 import express, { type Request, type Response } from 'express';
 import { GoogleGenAI, Type, ThinkingLevel } from '@google/genai';
 import { createServer as createViteServer } from 'vite';
+import * as webpush from 'web-push';
+
+const execFileAsync = promisify(execFile);
 import {
   buildSystemPrompt,
   DEFAULT_KB_CONFIG,
@@ -88,6 +93,16 @@ function inspectEnvHygiene(): { clean: boolean; issues: string[] } {
   return { clean: issues.length === 0, issues };
 }
 
+export interface PushSubscriptionRecord {
+  endpoint: string;
+  keys: {
+    p256dh: string;
+    auth: string;
+  };
+  deviceLabel?: string;
+  createdAt: string;
+}
+
 interface ServerStore {
   config: KnowledgeBaseConfig;
   phoneNumberIdOverride?: string;
@@ -98,6 +113,8 @@ interface ServerStore {
   webhookLogs: WebhookTrafficEntry[];
   adminNotification: AdminNotificationSettings;
   webchatTokens: Record<string, string>;
+  vapidKeys?: { publicKey: string; privateKey: string };
+  pushSubscriptions: PushSubscriptionRecord[];
 }
 
 function sanitizeFaqItems(raw: unknown): KnowledgeBaseFaqItem[] {
@@ -181,6 +198,18 @@ function loadStore(): ServerStore {
           parsed.webchatTokens && typeof parsed.webchatTokens === 'object'
             ? (parsed.webchatTokens as Record<string, string>)
             : {},
+        vapidKeys:
+          parsed.vapidKeys &&
+          typeof parsed.vapidKeys.publicKey === 'string' &&
+          typeof parsed.vapidKeys.privateKey === 'string'
+            ? parsed.vapidKeys
+            : undefined,
+        pushSubscriptions: Array.isArray(parsed.pushSubscriptions)
+          ? parsed.pushSubscriptions.filter(
+              (s): s is PushSubscriptionRecord =>
+                Boolean(s && typeof s.endpoint === 'string' && s.keys?.p256dh && s.keys?.auth)
+            )
+          : [],
       };
     }
   } catch (err) {
@@ -201,10 +230,121 @@ function loadStore(): ServerStore {
       lastAttempt: null,
     },
     webchatTokens: {},
+    pushSubscriptions: [],
   };
 }
 
 let store: ServerStore = loadStore();
+
+function ensureVapidKeys(): { publicKey: string; privateKey: string } {
+  const envPub = cleanEnvValue(process.env.VAPID_PUBLIC_KEY);
+  const envPriv = cleanEnvValue(process.env.VAPID_PRIVATE_KEY);
+  if (envPub && envPriv) {
+    webpush.setVapidDetails('mailto:alerts@university-tutors.com', envPub, envPriv);
+    return { publicKey: envPub, privateKey: envPriv };
+  }
+  if (!store.vapidKeys?.publicKey || !store.vapidKeys?.privateKey) {
+    const generated = webpush.generateVAPIDKeys();
+    store.vapidKeys = {
+      publicKey: generated.publicKey,
+      privateKey: generated.privateKey,
+    };
+    persistStore();
+  }
+  webpush.setVapidDetails(
+    'mailto:alerts@university-tutors.com',
+    store.vapidKeys.publicKey,
+    store.vapidKeys.privateKey
+  );
+  return store.vapidKeys;
+}
+
+ensureVapidKeys();
+
+function isValidPushEndpoint(endpoint: string): boolean {
+  try {
+    const parsed = new URL(endpoint);
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host === '::1' ||
+      host === '0.0.0.0' ||
+      host.startsWith('10.') ||
+      host.startsWith('192.168.') ||
+      host.startsWith('169.254.') ||
+      /^172\.(1[6-9]|2\d|3[01])\./.test(host)
+    ) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function sendPushNotificationToAll(payload: {
+  title: string;
+  body: string;
+  url?: string;
+  tag?: string;
+  phone?: string;
+  channel?: 'whatsapp' | 'website';
+}): Promise<{ delivered: number; failed: number }> {
+  const subs = store.pushSubscriptions || [];
+  if (subs.length === 0) return { delivered: 0, failed: 0 };
+  ensureVapidKeys();
+
+  const jsonPayload = JSON.stringify({
+    title: payload.title.slice(0, 100),
+    body: payload.body.slice(0, 240),
+    url: payload.url || '/',
+    tag: payload.tag || 'ut-studio-alert',
+    phone: payload.phone || '',
+    channel: payload.channel || '',
+  });
+
+  let delivered = 0;
+  let failed = 0;
+  const expiredEndpoints = new Set<string>();
+
+  await Promise.all(
+    subs.map(async (sub) => {
+      try {
+        await webpush.sendNotification(
+          {
+            endpoint: sub.endpoint,
+            keys: sub.keys,
+          },
+          jsonPayload,
+          { TTL: 3600 }
+        );
+        delivered += 1;
+      } catch (err: unknown) {
+        failed += 1;
+        const statusCode =
+          typeof err === 'object' && err !== null && 'statusCode' in err
+            ? Number((err as { statusCode?: number }).statusCode)
+            : 0;
+        if (statusCode === 404 || statusCode === 410) {
+          expiredEndpoints.add(sub.endpoint);
+        } else {
+          console.warn('[Web Push delivery error]', statusCode || err);
+        }
+      }
+    })
+  );
+
+  if (expiredEndpoints.size > 0) {
+    store.pushSubscriptions = (store.pushSubscriptions || []).filter(
+      (s) => !expiredEndpoints.has(s.endpoint)
+    );
+    persistStore();
+  }
+
+  return { delivered, failed };
+}
 
 function persistStore() {
   try {
@@ -1165,6 +1305,213 @@ async function sendWhatsAppTextMessage(
   }
 }
 
+const ALLOWED_OUTBOUND_MEDIA_MIMES = new Set([
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+  'video/mp4',
+  'video/3gpp',
+  'audio/ogg',
+  'audio/webm',
+  'audio/mpeg',
+  'audio/mp4',
+  'audio/aac',
+  'audio/amr',
+  'audio/wav',
+  'audio/x-wav',
+  'application/pdf',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/msword',
+  'text/plain',
+]);
+
+async function transcodeAudioToOggOpus(
+  inputBuffer: Buffer,
+  sourceExt: string
+): Promise<{ buffer: Buffer; mimeType: 'audio/ogg' } | null> {
+  try {
+    if (!fs.existsSync(MEDIA_DIR)) {
+      fs.mkdirSync(MEDIA_DIR, { recursive: true });
+    }
+    const stamp = `${Date.now()}-${crypto.randomBytes(6).toString('hex')}`;
+    const safeSrcExt = /^\.[a-z0-9]{1,8}$/.test(sourceExt) ? sourceExt : '.webm';
+    const inputPath = path.resolve(MEDIA_DIR, `tmp-in-${stamp}${safeSrcExt}`);
+    const outputPath = path.resolve(MEDIA_DIR, `tmp-out-${stamp}.ogg`);
+    if (
+      !inputPath.startsWith(MEDIA_DIR + path.sep) ||
+      !outputPath.startsWith(MEDIA_DIR + path.sep)
+    ) {
+      return null;
+    }
+
+    fs.writeFileSync(inputPath, inputBuffer);
+    try {
+      await execFileAsync(
+        'ffmpeg',
+        ['-y', '-i', inputPath, '-vn', '-c:a', 'libopus', '-b:a', '32k', '-ac', '1', '-application', 'voip', outputPath],
+        { timeout: 20000 }
+      );
+      if (!fs.existsSync(outputPath)) return null;
+      const outBuf = fs.readFileSync(outputPath);
+      if (outBuf.length === 0) return null;
+      return { buffer: outBuf, mimeType: 'audio/ogg' };
+    } finally {
+      try {
+        if (fs.existsSync(inputPath)) fs.unlinkSync(inputPath);
+      } catch {
+        // Ignore cleanup failure
+      }
+      try {
+        if (fs.existsSync(outputPath)) fs.unlinkSync(outputPath);
+      } catch {
+        // Ignore cleanup failure
+      }
+    }
+  } catch (err) {
+    console.warn('[ffmpeg voice transcode failed]', err);
+    return null;
+  }
+}
+
+async function uploadAndSendWhatsAppMedia(params: {
+  toPhone: string;
+  buffer: Buffer;
+  mimeType: string;
+  fileName: string;
+  mediaKind: 'image' | 'video' | 'audio' | 'document';
+  isVoiceNote?: boolean;
+  caption?: string;
+}): Promise<{
+  status: 'sent' | 'simulated' | 'failed' | 'skipped_self';
+  waMessageId?: string;
+  error?: string;
+}> {
+  const normalizedRecipient = params.toPhone.replace(/\D/g, '');
+  if (!normalizedRecipient) {
+    return { status: 'failed', error: 'Recipient phone number is empty or invalid.' };
+  }
+
+  if (isBusinessSelfNumber(normalizedRecipient)) {
+    return { status: 'skipped_self' };
+  }
+
+  const token = cleanEnvValue(process.env.WHATSAPP_ACCESS_TOKEN);
+  const phoneIdCheck = getEffectivePhoneNumberId();
+  if (!token || !phoneIdCheck.cleaned) {
+    return { status: 'simulated' };
+  }
+  if (!phoneIdCheck.valid) {
+    return {
+      status: 'failed',
+      error:
+        phoneIdCheck.warning ||
+        'Invalid WHATSAPP_PHONE_NUMBER_ID format. Use the numeric Phone Number ID from Meta.',
+    };
+  }
+
+  try {
+    const version = getEffectiveGraphApiVersion();
+    const formData = new FormData();
+    formData.append('messaging_product', 'whatsapp');
+    formData.append('type', params.mimeType);
+    const blob = new Blob([new Uint8Array(params.buffer)], { type: params.mimeType });
+    formData.append('file', blob, params.fileName);
+
+    const uploadRes = await fetch(
+      `https://graph.facebook.com/${version}/${encodeURIComponent(phoneIdCheck.cleaned)}/media`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+        body: formData,
+      }
+    );
+
+    const uploadRaw = await uploadRes.text();
+    if (!uploadRes.ok) {
+      const friendlyError = formatMetaGraphError(uploadRes.status, uploadRaw);
+      console.error('[WhatsApp Media upload error]', uploadRes.status, friendlyError);
+      return { status: 'failed', error: friendlyError };
+    }
+
+    let mediaId: string | undefined;
+    try {
+      const parsed = JSON.parse(uploadRaw) as { id?: string };
+      mediaId = parsed.id;
+    } catch {
+      mediaId = undefined;
+    }
+    if (!mediaId) {
+      return { status: 'failed', error: 'Meta media upload did not return a media ID.' };
+    }
+
+    const cleanCaption = params.caption?.trim().slice(0, 1024);
+    const messageBody: Record<string, unknown> = {
+      messaging_product: 'whatsapp',
+      recipient_type: 'individual',
+      to: normalizedRecipient,
+      type: params.mediaKind,
+    };
+
+    if (params.mediaKind === 'image') {
+      messageBody.image = {
+        id: mediaId,
+        ...(cleanCaption ? { caption: cleanCaption } : {}),
+      };
+    } else if (params.mediaKind === 'video') {
+      messageBody.video = {
+        id: mediaId,
+        ...(cleanCaption ? { caption: cleanCaption } : {}),
+      };
+    } else if (params.mediaKind === 'audio') {
+      messageBody.audio = {
+        id: mediaId,
+        ...(params.isVoiceNote ? { voice: true } : {}),
+      };
+    } else {
+      messageBody.document = {
+        id: mediaId,
+        filename: params.fileName,
+        ...(cleanCaption ? { caption: cleanCaption } : {}),
+      };
+    }
+
+    const sendRes = await fetch(
+      `https://graph.facebook.com/${version}/${encodeURIComponent(phoneIdCheck.cleaned)}/messages`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(messageBody),
+      }
+    );
+
+    const sendRaw = await sendRes.text();
+    if (!sendRes.ok) {
+      const friendlyError = formatMetaGraphError(sendRes.status, sendRaw);
+      console.error('[WhatsApp Media send error]', sendRes.status, friendlyError);
+      return { status: 'failed', error: friendlyError };
+    }
+
+    let waMessageId: string | undefined;
+    try {
+      const parsed = JSON.parse(sendRaw) as { messages?: Array<{ id?: string }> };
+      waMessageId = parsed.messages?.[0]?.id;
+    } catch {
+      // Ignore non-JSON 200
+    }
+    return { status: 'sent', waMessageId };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Network error sending WhatsApp media';
+    console.error('[WhatsApp Media network error]', message);
+    return { status: 'failed', error: message };
+  }
+}
+
 function buildAdminAlertText(params: {
   fromPhone: string;
   contactName: string;
@@ -1739,6 +2086,24 @@ async function processIncomingWhatsAppMessage(params: IncomingWhatsAppParams): P
     }
   }
 
+  // Also trigger Web Push / Home-Screen popup notifications to subscribed coordinator devices
+  void sendPushNotificationToAll({
+    title: `WhatsApp · ${existing.contactName || '+' + fromPhone}`,
+    body:
+      text?.trim() ||
+      (mediaKind === 'audio'
+        ? 'Sent a voice message'
+        : mediaKind
+        ? `Sent ${mediaKind}`
+        : attachment?.name
+        ? `Sent file: ${attachment.name}`
+        : 'New WhatsApp message'),
+    url: `/?openChat=${encodeURIComponent(fromPhone)}&channel=whatsapp`,
+    tag: `msg-${messageId}`,
+    phone: fromPhone,
+    channel: 'whatsapp',
+  }).catch(() => {});
+
   const markedRead = await markWhatsAppMessageRead(messageId);
   if (markedRead) {
     userMsg.deliveryStatus = 'read';
@@ -2163,11 +2528,29 @@ function findConversationById(rawId?: string): LiveConversation | undefined {
   return undefined;
 }
 
-// Send manual human coordinator reply to either a WhatsApp or Website chat client
+// Send manual human coordinator reply (text, image, video, document, or voice note) to WhatsApp or Website chat client
 app.post('/api/whatsapp/reply', async (req, res) => {
-  const { phone, text } = req.body as { phone?: string; text?: string };
-  if (!phone?.trim() || !text?.trim()) {
-    res.status(400).json({ error: 'Conversation ID and message text are required.' });
+  const { phone, text, attachment } = req.body as {
+    phone?: string;
+    text?: string;
+    attachment?: {
+      name?: string;
+      mimeType?: string;
+      base64Data?: string;
+      isVoiceNote?: boolean;
+    };
+  };
+
+  const trimmedText = typeof text === 'string' ? text.trim().slice(0, 3000) : '';
+  const hasAttachment = Boolean(
+    attachment &&
+      typeof attachment.base64Data === 'string' &&
+      attachment.base64Data.length > 0 &&
+      typeof attachment.mimeType === 'string'
+  );
+
+  if (!phone?.trim() || (!trimmedText && !hasAttachment)) {
+    res.status(400).json({ error: 'Conversation ID and message text or media attachment are required.' });
     return;
   }
 
@@ -2177,16 +2560,118 @@ app.post('/api/whatsapp/reply', async (req, res) => {
     return;
   }
 
+  const replyId = `human-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+
+  if (hasAttachment && attachment && typeof attachment.base64Data === 'string' && typeof attachment.mimeType === 'string') {
+    const cleanMime = normalizeMimeType(attachment.mimeType);
+    if (!ALLOWED_OUTBOUND_MEDIA_MIMES.has(cleanMime)) {
+      res.status(400).json({
+        error:
+          'Unsupported file format. Supported: JPG, PNG, WebP, MP4, 3GP, OGG, WebM, MP3, M4A, AAC, WAV, PDF, DOCX, DOC, TXT.',
+      });
+      return;
+    }
+    if (attachment.base64Data.length > 16.5 * 1024 * 1024) {
+      res.status(413).json({ error: 'Media file exceeds the 12 MB upload limit.' });
+      return;
+    }
+
+    let rawBuffer = Buffer.from(attachment.base64Data, 'base64');
+    if (rawBuffer.length === 0) {
+      res.status(400).json({ error: 'Attached media file is empty.' });
+      return;
+    }
+    if (rawBuffer.length > 12 * 1024 * 1024) {
+      res.status(413).json({ error: 'Media file exceeds the 12 MB upload limit.' });
+      return;
+    }
+
+    let finalMime = cleanMime;
+    let finalName =
+      typeof attachment.name === 'string' && attachment.name.trim()
+        ? attachment.name.trim().slice(0, 120)
+        : 'attachment';
+
+    const mediaKind: 'image' | 'video' | 'audio' | 'document' = cleanMime.startsWith('image/')
+      ? 'image'
+      : cleanMime.startsWith('video/')
+      ? 'video'
+      : cleanMime.startsWith('audio/')
+      ? 'audio'
+      : 'document';
+
+    const wantsVoiceNote = mediaKind === 'audio' && Boolean(attachment.isVoiceNote);
+
+    // Meta WhatsApp Cloud API rejects audio/webm and requires audio/ogg (Opus) for native voice notes
+    if (
+      mediaKind === 'audio' &&
+      (cleanMime === 'audio/webm' || (wantsVoiceNote && cleanMime !== 'audio/ogg'))
+    ) {
+      const srcExt = MIME_EXTENSION_MAP[cleanMime] || (cleanMime === 'audio/webm' ? '.webm' : '.bin');
+      const transcoded = await transcodeAudioToOggOpus(rawBuffer, srcExt);
+      if (transcoded) {
+        rawBuffer = Buffer.from(transcoded.buffer);
+        finalMime = transcoded.mimeType;
+        finalName = finalName.replace(/\.[^.]+$/, '') + '.ogg';
+      } else if (cleanMime === 'audio/webm') {
+        res.status(400).json({
+          error:
+            'Could not convert browser WebM recording to OGG Opus (ffmpeg unavailable). Please upload an .ogg, .mp3, or .m4a audio file.',
+        });
+        return;
+      }
+    }
+
+    const saved = saveIncomingMediaToDisk(
+      replyId,
+      finalMime,
+      rawBuffer.toString('base64'),
+      finalName
+    );
+
+    const delivery =
+      conv.channel === 'website'
+        ? { status: 'delivered' as const, waMessageId: undefined, error: undefined }
+        : await uploadAndSendWhatsAppMedia({
+            toPhone: conv.phone,
+            buffer: rawBuffer,
+            mimeType: finalMime,
+            fileName: finalName,
+            mediaKind,
+            isVoiceNote: wantsVoiceNote && finalMime === 'audio/ogg',
+            caption: mediaKind === 'audio' ? undefined : trimmedText || undefined,
+          });
+
+    conv.messages.push({
+      id: replyId,
+      waMessageId: delivery.waMessageId,
+      role: 'human_agent',
+      text: mediaKind === 'audio' ? '' : trimmedText,
+      timestamp: formatTimestamp(),
+      deliveryStatus: delivery.status,
+      deliveryError: delivery.error,
+      attachmentName: finalName,
+      mediaUrl: saved?.mediaUrl,
+      mediaMimeType: saved?.mediaMimeType || finalMime,
+      mediaKind,
+    });
+    conv.lastActiveAt = new Date().toISOString();
+    persistStore();
+    broadcastSnapshot();
+    res.json({ conversation: conv, delivery });
+    return;
+  }
+
   const delivery =
     conv.channel === 'website'
       ? { status: 'delivered' as const, waMessageId: undefined, error: undefined }
-      : await sendWhatsAppTextMessage(conv.phone, text.trim());
+      : await sendWhatsAppTextMessage(conv.phone, trimmedText);
 
   conv.messages.push({
-    id: `human-${Date.now()}`,
+    id: replyId,
     waMessageId: delivery.waMessageId,
     role: 'human_agent',
-    text: text.trim(),
+    text: trimmedText,
     timestamp: formatTimestamp(),
     deliveryStatus: delivery.status,
     deliveryError: delivery.error,
@@ -2705,6 +3190,18 @@ app.post('/api/webchat/messages', async (req, res) => {
     });
   }
 
+  // Trigger Web Push / Home-Screen popup notification to subscribed devices
+  void sendPushNotificationToAll({
+    title: `Website · ${conv.contactName || 'Visitor'}`,
+    body:
+      text?.trim() ||
+      (normalizedAttachment?.name ? `Sent file: ${normalizedAttachment.name}` : 'New website message'),
+    url: `/?openChat=${encodeURIComponent(sessionId)}&channel=website`,
+    tag: `msg-${messageId}`,
+    phone: sessionId,
+    channel: 'website',
+  }).catch(() => {});
+
   if (!conv.aiPaused) {
     await generateAndSendConversationAiReply(sessionId, {
       latestAttachment: normalizedAttachment,
@@ -2891,6 +3388,91 @@ app.get('/api/clients/export.csv', (req, res) => {
   res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.send('\uFEFF' + rows.join('\r\n'));
+});
+
+// Web Push Notifications (Desktop + Android + iOS Home Screen PWA)
+app.get('/api/push/status', (_req, res) => {
+  const keys = ensureVapidKeys();
+  res.json({
+    supported: true,
+    publicKey: keys.publicKey,
+    subscriberCount: (store.pushSubscriptions || []).length,
+  });
+});
+
+app.post('/api/push/subscribe', (req, res) => {
+  const body = (req.body || {}) as {
+    subscription?: { endpoint?: unknown; keys?: { p256dh?: unknown; auth?: unknown } };
+    deviceLabel?: unknown;
+  };
+  const sub = body.subscription;
+  const endpoint = typeof sub?.endpoint === 'string' ? sub.endpoint.trim() : '';
+  const p256dh = typeof sub?.keys?.p256dh === 'string' ? sub.keys.p256dh.trim() : '';
+  const auth = typeof sub?.keys?.auth === 'string' ? sub.keys.auth.trim() : '';
+
+  if (!endpoint || !p256dh || !auth || !isValidPushEndpoint(endpoint)) {
+    res.status(400).json({ error: 'Valid HTTPS Web Push subscription is required.' });
+    return;
+  }
+
+  const deviceLabel =
+    typeof body.deviceLabel === 'string' && body.deviceLabel.trim()
+      ? body.deviceLabel.trim().slice(0, 80)
+      : 'Browser Device';
+
+  const existingList = (store.pushSubscriptions || []).filter((s) => s.endpoint !== endpoint);
+  existingList.push({
+    endpoint,
+    keys: { p256dh, auth },
+    deviceLabel,
+    createdAt: new Date().toISOString(),
+  });
+  store.pushSubscriptions = existingList.slice(-30);
+  persistStore();
+  res.json({ ok: true, subscriberCount: store.pushSubscriptions.length });
+});
+
+app.post('/api/push/unsubscribe', (req, res) => {
+  const endpoint =
+    typeof (req.body as { endpoint?: unknown })?.endpoint === 'string'
+      ? ((req.body as { endpoint: string }).endpoint || '').trim()
+      : '';
+  if (endpoint) {
+    store.pushSubscriptions = (store.pushSubscriptions || []).filter((s) => s.endpoint !== endpoint);
+    persistStore();
+  }
+  res.json({ ok: true, subscriberCount: (store.pushSubscriptions || []).length });
+});
+
+app.post('/api/push/send', async (req, res) => {
+  const body = (req.body || {}) as { title?: unknown; body?: unknown; url?: unknown };
+  const title =
+    typeof body.title === 'string' && body.title.trim()
+      ? body.title.trim().slice(0, 100)
+      : 'Coordinator Studio';
+  const message =
+    typeof body.body === 'string' && body.body.trim()
+      ? body.body.trim().slice(0, 240)
+      : '';
+  if (!message) {
+    res.status(400).json({ error: 'Notification message text is required.' });
+    return;
+  }
+  const safeUrl =
+    typeof body.url === 'string' && body.url.startsWith('/') ? body.url.slice(0, 200) : '/';
+
+  const result = await sendPushNotificationToAll({
+    title,
+    body: message,
+    url: safeUrl,
+    tag: `manual-${Date.now()}`,
+  });
+  res.json({
+    ok: true,
+    delivered: result.delivered,
+    failed: result.failed,
+    subscriberCount: (store.pushSubscriptions || []).length,
+  });
 });
 
 // Toggle escalation ticket status

@@ -9,7 +9,10 @@ import {
   Menu,
   MessageSquare,
   Plus,
+  PlusSquare,
   Settings,
+  Share,
+  Smartphone,
   X,
 } from 'lucide-react';
 import { LiveInboxView } from './components/LiveInboxView';
@@ -21,6 +24,8 @@ import { SimulatorView } from './components/SimulatorView';
 import { KnowledgeBaseView } from './components/KnowledgeBaseView';
 import { EscalationsView } from './components/EscalationsView';
 import { WhatsAppSetupView } from './components/WhatsAppSetupView';
+import { usePWAInstall } from './hooks/usePWAInstall';
+import { useBrowserPush } from './hooks/useBrowserPush';
 import { DEFAULT_KB_CONFIG } from './utils/promptBuilder';
 import { evaluateWhatsAppCompliance, formatTimeNow } from './utils/whatsappFormatter';
 import {
@@ -35,6 +40,7 @@ import type {
   KnowledgeBaseConfig,
   LeadProfile,
   LiveConversation,
+  ReplyMediaAttachment,
   WhatsAppConnectionStatus,
 } from './types/agent';
 
@@ -108,6 +114,7 @@ export default function App() {
   const [focusedPhone, setFocusedPhone] = useState<string | null>(null);
   const [mobileThreadOpen, setMobileThreadOpen] = useState(false);
   const [moreSheetOpen, setMoreSheetOpen] = useState(false);
+  const [iosInstallOpen, setIosInstallOpen] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_SOUND_KEY);
@@ -119,13 +126,54 @@ export default function App() {
   });
   const [incomingAlerts, setIncomingAlerts] = useState<IncomingPopupAlert[]>([]);
 
+  const pwaInstall = usePWAInstall();
+  const browserPush = useBrowserPush();
+
   const soundEnabledRef = useRef(soundEnabled);
+  const browserPushRef = useRef(browserPush);
   const seenUserMessageIdsRef = useRef<Set<string>>(new Set());
   const initialConversationsHydratedRef = useRef(false);
 
   useEffect(() => {
     soundEnabledRef.current = soundEnabled;
   }, [soundEnabled]);
+
+  useEffect(() => {
+    browserPushRef.current = browserPush;
+  }, [browserPush]);
+
+  // Deep-link from Push Notification click (?openChat=...&channel=...) or Service Worker postMessage
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const chatId = params.get('openChat');
+    const channel = params.get('channel');
+    if (chatId) {
+      setFocusedPhone(chatId);
+      setActiveTab(channel === 'website' ? 'webchat' : 'inbox');
+      setMobileThreadOpen(true);
+      params.delete('openChat');
+      params.delete('channel');
+      const nextSearch = params.toString();
+      const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
+      window.history.replaceState({}, '', nextUrl);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!('serviceWorker' in navigator)) return;
+    const handleSwMessage = (event: MessageEvent) => {
+      const data = event.data as { type?: string; phone?: string; channel?: string } | null;
+      if (data?.type === 'OPEN_CHAT' && data.phone) {
+        setFocusedPhone(data.phone);
+        setActiveTab(data.channel === 'website' ? 'webchat' : 'inbox');
+        setMobileThreadOpen(true);
+      }
+    };
+    navigator.serviceWorker.addEventListener('message', handleSwMessage);
+    return () => {
+      navigator.serviceWorker.removeEventListener('message', handleSwMessage);
+    };
+  }, []);
 
   // Unlock Web Audio on first user interaction so incoming text chimes play reliably
   useEffect(() => {
@@ -215,6 +263,21 @@ export default function App() {
       if (newlyArrived.length > 0) {
         if (soundEnabledRef.current) {
           playIncomingNotificationSound();
+        }
+        // Fallback browser notification when tab is backgrounded and PushManager isn't already delivering background push
+        if (
+          typeof document !== 'undefined' &&
+          document.visibilityState !== 'visible' &&
+          browserPushRef.current.permission === 'granted' &&
+          !browserPushRef.current.isSubscribed
+        ) {
+          for (const item of newlyArrived) {
+            void browserPushRef.current.showBrowserNotification({
+              title: `${item.contactName} (${item.channel === 'website' ? 'Website' : 'WhatsApp'})`,
+              body: item.text,
+              tag: `msg-${item.id}`,
+            });
+          }
         }
         setIncomingAlerts((prev) => [...newlyArrived, ...prev].slice(0, 3));
         for (const item of newlyArrived) {
@@ -334,12 +397,20 @@ export default function App() {
     );
   };
 
-  const handleSendManualReply = async (phone: string, text: string) => {
-    await fetch('/api/whatsapp/reply', {
+  const handleSendManualReply = async (
+    phone: string,
+    text: string,
+    attachment?: ReplyMediaAttachment
+  ) => {
+    const res = await fetch('/api/whatsapp/reply', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ phone, text }),
+      body: JSON.stringify({ phone, text, attachment }),
     });
+    const payload = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(payload?.error || 'Unable to send reply.');
+    }
   };
 
   const handleToggleAiPause = async (phone: string, aiPaused: boolean) => {
@@ -692,6 +763,22 @@ export default function App() {
           </nav>
 
           <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+            {!pwaInstall.isInstalled && (pwaInstall.isInstallable || pwaInstall.isIOS) && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (pwaInstall.isInstallable) {
+                    void pwaInstall.install();
+                  } else {
+                    setIosInstallOpen(true);
+                  }
+                }}
+                className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-medium text-[#075E54] bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-lg transition-colors whitespace-nowrap shrink-0"
+              >
+                <Smartphone className="w-3.5 h-3.5" />
+                <span>Install App</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={handleToggleSound}
@@ -829,6 +916,9 @@ export default function App() {
             onTriggerTestIncoming={handleTriggerTestIncoming}
             onNavigateInbox={() => selectTab('inbox')}
             onNavigateWebchat={() => selectTab('webchat')}
+            pwaInstall={pwaInstall}
+            browserPush={browserPush}
+            onOpenIOSInstall={() => setIosInstallOpen(true)}
           />
         )}
       </main>
@@ -1029,7 +1119,106 @@ export default function App() {
                   </p>
                 </div>
               </button>
+
+              {!pwaInstall.isInstalled && (pwaInstall.isInstallable || pwaInstall.isIOS) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMoreSheetOpen(false);
+                    if (pwaInstall.isInstallable) {
+                      void pwaInstall.install();
+                    } else {
+                      setIosInstallOpen(true);
+                    }
+                  }}
+                  className="w-full min-h-[52px] px-3.5 py-2.5 rounded-2xl flex items-center gap-3.5 text-left hover:bg-emerald-50/70 active:bg-emerald-100 text-slate-800 transition-colors"
+                >
+                  <div className="w-9 h-9 rounded-xl bg-emerald-50 flex items-center justify-center shrink-0">
+                    <Smartphone className="w-4 h-4 text-[#075E54]" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-semibold">Add Studio to Home Screen</p>
+                    <p className="text-xs text-slate-500 truncate">
+                      Install app for instant home-screen popup notifications
+                    </p>
+                  </div>
+                </button>
+              )}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* iOS Safari Add to Home Screen Instructions Modal */}
+      {iosInstallOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Add to Home Screen on iPhone or iPad"
+          onClick={() => setIosInstallOpen(false)}
+          className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-[2px] flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm bg-white border border-slate-200 rounded-2xl shadow-2xl p-5 space-y-4"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-base font-display font-semibold text-slate-900">
+                  Add Studio to iPhone Home Screen
+                </h2>
+                <p className="text-xs text-slate-600 mt-1">
+                  Apple requires adding web apps to your Home Screen before popup notifications appear on your lock screen.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIosInstallOpen(false)}
+                aria-label="Close instructions"
+                className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <ol className="space-y-3 text-xs text-slate-700">
+              <li className="flex items-start gap-2.5">
+                <span className="w-5 h-5 rounded-full bg-emerald-50 text-[#075E54] font-semibold flex items-center justify-center shrink-0">
+                  1
+                </span>
+                <span className="flex items-center gap-1.5 flex-wrap">
+                  <span>Tap the Safari</span>
+                  <Share className="w-4 h-4 text-[#075E54] inline" />
+                  <strong>Share</strong>
+                  <span>button at the bottom of your screen.</span>
+                </span>
+              </li>
+              <li className="flex items-start gap-2.5">
+                <span className="w-5 h-5 rounded-full bg-emerald-50 text-[#075E54] font-semibold flex items-center justify-center shrink-0">
+                  2
+                </span>
+                <span className="flex items-center gap-1.5 flex-wrap">
+                  <span>Scroll down and tap</span>
+                  <PlusSquare className="w-4 h-4 text-[#075E54] inline" />
+                  <strong>Add to Home Screen</strong>.
+                </span>
+              </li>
+              <li className="flex items-start gap-2.5">
+                <span className="w-5 h-5 rounded-full bg-emerald-50 text-[#075E54] font-semibold flex items-center justify-center shrink-0">
+                  3
+                </span>
+                <span>
+                  Open <strong>Coordinator Studio</strong> from your Home Screen icon, then tap{' '}
+                  <strong>Enable Popup Notifications</strong> in Setup.
+                </span>
+              </li>
+            </ol>
+            <button
+              type="button"
+              onClick={() => setIosInstallOpen(false)}
+              className="w-full min-h-[44px] py-2 text-xs font-medium text-white bg-[#075E54] hover:bg-[#064E46] rounded-xl transition-colors"
+            >
+              Got It
+            </button>
           </div>
         </div>
       )}

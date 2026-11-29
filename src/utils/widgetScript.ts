@@ -45,7 +45,7 @@ export function buildEmbeddableWidgetScript(defaults: WidgetScriptDefaults): str
   var BRAND_NAME = (scriptEl && scriptEl.getAttribute('data-brand')) || DEFAULTS.brandName || 'University-Tutors';
   var AGENT_NAME = (scriptEl && scriptEl.getAttribute('data-agent')) || DEFAULTS.agentName || 'Sara';
 
-  var EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+  var EMAIL_REGEX = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]{2,}$/;
   function isValidEmail(val) {
     return typeof val === 'string' && EMAIL_REGEX.test(val.trim());
   }
@@ -129,6 +129,8 @@ export function buildEmbeddableWidgetScript(defaults: WidgetScriptDefaults): str
     '.ut-sender { font-size: 10px; font-weight: 700; color: #075E54; margin-bottom: 3px; }',
     '.ut-time { font-size: 10px; color: #64748B; text-align: right; margin-top: 4px; }',
     '.ut-img { display: block; max-width: 100%; max-height: 200px; border-radius: 8px; margin-bottom: 6px; border: 1px solid #E2E8F0; object-fit: cover; }',
+    '.ut-video { display: block; max-width: 100%; max-height: 220px; border-radius: 8px; margin-bottom: 6px; background: #000000; }',
+    '.ut-audio { display: block; width: 220px; max-width: 100%; height: 34px; margin-bottom: 6px; }',
     '.ut-file-link { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: #075E54; text-decoration: underline; margin-bottom: 4px; font-weight: 500; }',
     '.ut-typing { font-size: 12px; color: #475569; background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 12px; padding: 8px 12px; align-self: flex-start; }',
     '.ut-error { font-size: 11px; color: #B91C1C; background: #FEF2F2; border-top: 1px solid #FECACA; padding: 6px 12px; display: none; }',
@@ -418,6 +420,19 @@ export function buildEmbeddableWidgetScript(defaults: WidgetScriptDefaults): str
           img.src = resolvedMedia;
           img.alt = m.attachmentName || 'Uploaded image';
           bubble.appendChild(img);
+        } else if (m.mediaKind === 'video') {
+          var video = document.createElement('video');
+          video.className = 'ut-video';
+          video.src = resolvedMedia;
+          video.controls = true;
+          video.playsInline = true;
+          bubble.appendChild(video);
+        } else if (m.mediaKind === 'audio') {
+          var audio = document.createElement('audio');
+          audio.className = 'ut-audio';
+          audio.src = resolvedMedia;
+          audio.controls = true;
+          bubble.appendChild(audio);
         } else {
           var link = document.createElement('a');
           link.className = 'ut-file-link';

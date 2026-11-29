@@ -27,8 +27,26 @@ import {
   Code2,
   Pencil,
   History,
+  Paperclip,
+  Mic,
+  Square,
+  Trash2,
 } from 'lucide-react';
-import type { LiveConversation, LiveConversationMessage } from '../types/agent';
+import type {
+  LiveConversation,
+  LiveConversationMessage,
+  ReplyMediaAttachment,
+} from '../types/agent';
+import {
+  formatBytesLabel,
+  formatRecordingDuration,
+  MAX_OUTBOUND_MEDIA_BYTES,
+  OUTBOUND_MEDIA_ACCEPT,
+  pickSupportedRecorderMime,
+  prepareFileAttachment,
+  readBlobAsBase64,
+  type PendingOutboundMedia,
+} from '../utils/mediaComposer';
 import { WhatsAppText } from './WhatsAppText';
 
 export interface TestWebsiteMessagePayload {
@@ -46,7 +64,11 @@ interface WebsiteChatsViewProps {
   allowedOrigins?: string[];
   businessName: string;
   agentName: string;
-  onSendManualReply: (sessionId: string, text: string) => Promise<void>;
+  onSendManualReply: (
+    sessionId: string,
+    text: string,
+    attachment?: ReplyMediaAttachment
+  ) => Promise<void>;
   onToggleAiPause: (sessionId: string, aiPaused: boolean) => Promise<void>;
   onSaveChatInstructions: (sessionId: string, instructions: string) => Promise<void>;
   onTriggerAiFollowUp: (sessionId: string, instructions: string) => Promise<void>;
@@ -186,8 +208,46 @@ export const WebsiteChatsView: React.FC<WebsiteChatsViewProps> = ({
   const [historyOpen, setHistoryOpen] = useState(false);
   const [exportingCsv, setExportingCsv] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
+  const [pendingMedia, setPendingMedia] = useState<PendingOutboundMedia | null>(null);
+  const [composerError, setComposerError] = useState<string | null>(null);
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
 
   const endRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const recordingChunksRef = useRef<BlobPart[]>([]);
+  const recordingTimerRef = useRef<number | null>(null);
+  const discardRecordingOnStopRef = useRef(false);
+
+  const stopRecordingTracksAndTimer = () => {
+    if (recordingTimerRef.current !== null) {
+      window.clearInterval(recordingTimerRef.current);
+      recordingTimerRef.current = null;
+    }
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((t) => t.stop());
+      mediaStreamRef.current = null;
+    }
+  };
+
+  const clearPendingMedia = () => {
+    setPendingMedia((prev) => {
+      if (prev?.previewUrl) URL.revokeObjectURL(prev.previewUrl);
+      return null;
+    });
+  };
+
+  useEffect(() => {
+    return () => {
+      stopRecordingTracksAndTimer();
+      setPendingMedia((prev) => {
+        if (prev?.previewUrl) URL.revokeObjectURL(prev.previewUrl);
+        return null;
+      });
+    };
+  }, []);
 
   const studioOrigin =
     typeof window !== 'undefined' ? window.location.origin : 'https://your-studio-domain.com';
@@ -248,6 +308,18 @@ export const WebsiteChatsView: React.FC<WebsiteChatsViewProps> = ({
   }, [activeConv?.phone, activeConv?.customInstructions, activeConv?.visitorEmail]);
 
   useEffect(() => {
+    setComposerError(null);
+    clearPendingMedia();
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      discardRecordingOnStopRef.current = true;
+      mediaRecorderRef.current.stop();
+    }
+    stopRecordingTracksAndTimer();
+    setIsRecording(false);
+    setRecordingSeconds(0);
+  }, [activeConv?.phone]);
+
+  useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [activeConv?.messages.length, mobilePane]);
 
@@ -272,13 +344,150 @@ export const WebsiteChatsView: React.FC<WebsiteChatsViewProps> = ({
     }
   };
 
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setComposerError(null);
+    try {
+      const prepared = await prepareFileAttachment(file);
+      setPendingMedia((prev) => {
+        if (prev?.previewUrl) URL.revokeObjectURL(prev.previewUrl);
+        return prepared;
+      });
+    } catch (err) {
+      setComposerError(err instanceof Error ? err.message : 'Unable to attach file.');
+    }
+  };
+
+  const handleStartRecording = async () => {
+    if (isRecording || sendingReply) return;
+    setComposerError(null);
+
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.mediaDevices ||
+      typeof navigator.mediaDevices.getUserMedia !== 'function' ||
+      typeof MediaRecorder === 'undefined'
+    ) {
+      setComposerError(
+        'Voice recording is not supported in this browser. Attach an audio file instead.'
+      );
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaStreamRef.current = stream;
+      recordingChunksRef.current = [];
+      discardRecordingOnStopRef.current = false;
+
+      const mimeOption = pickSupportedRecorderMime();
+      const recorder = mimeOption
+        ? new MediaRecorder(stream, { mimeType: mimeOption })
+        : new MediaRecorder(stream);
+      mediaRecorderRef.current = recorder;
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          recordingChunksRef.current.push(ev.data);
+        }
+      };
+
+      recorder.onstop = () => {
+        stopRecordingTracksAndTimer();
+        setIsRecording(false);
+        const shouldDiscard = discardRecordingOnStopRef.current;
+        discardRecordingOnStopRef.current = false;
+        if (shouldDiscard) {
+          recordingChunksRef.current = [];
+          return;
+        }
+
+        const rawType = recorder.mimeType || mimeOption || 'audio/webm';
+        const baseMime = rawType.split(';')[0].trim().toLowerCase() || 'audio/webm';
+        const blob = new Blob(recordingChunksRef.current, { type: baseMime });
+        recordingChunksRef.current = [];
+
+        if (blob.size === 0) {
+          setComposerError('Recorded voice note was empty.');
+          return;
+        }
+        if (blob.size > MAX_OUTBOUND_MEDIA_BYTES) {
+          setComposerError('Voice recording exceeds the 12 MB limit.');
+          return;
+        }
+
+        const ext = baseMime.includes('ogg')
+          ? 'ogg'
+          : baseMime.includes('mp4')
+          ? 'm4a'
+          : 'webm';
+        void readBlobAsBase64(blob)
+          .then((base64Data) => {
+            const previewUrl = URL.createObjectURL(blob);
+            setPendingMedia((prev) => {
+              if (prev?.previewUrl) URL.revokeObjectURL(prev.previewUrl);
+              return {
+                name: `voice-note-${Date.now()}.${ext}`,
+                mimeType: baseMime,
+                base64Data,
+                kind: 'audio',
+                sizeLabel: formatBytesLabel(blob.size),
+                previewUrl,
+                isVoiceNote: true,
+              };
+            });
+          })
+          .catch((err) => {
+            setComposerError(err instanceof Error ? err.message : 'Failed to process voice recording.');
+          });
+      };
+
+      recorder.start(250);
+      setIsRecording(true);
+      setRecordingSeconds(0);
+      recordingTimerRef.current = window.setInterval(() => {
+        setRecordingSeconds((s) => s + 1);
+      }, 1000);
+    } catch {
+      stopRecordingTracksAndTimer();
+      setIsRecording(false);
+      setComposerError('Microphone permission was denied.');
+    }
+  };
+
+  const handleStopRecording = (discard = false) => {
+    discardRecordingOnStopRef.current = discard;
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      mediaRecorderRef.current.stop();
+    } else {
+      stopRecordingTracksAndTimer();
+      setIsRecording(false);
+    }
+  };
+
   const handleManualSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeConv || !replyDraft.trim() || sendingReply) return;
+    if (!activeConv || sendingReply) return;
+    const trimmed = replyDraft.trim();
+    if (!trimmed && !pendingMedia) return;
     setSendingReply(true);
+    setComposerError(null);
     try {
-      await onSendManualReply(activeConv.phone, replyDraft.trim());
+      const attachmentPayload: ReplyMediaAttachment | undefined = pendingMedia
+        ? {
+            name: pendingMedia.name,
+            mimeType: pendingMedia.mimeType,
+            base64Data: pendingMedia.base64Data,
+            isVoiceNote: pendingMedia.isVoiceNote,
+          }
+        : undefined;
+      await onSendManualReply(activeConv.phone, trimmed, attachmentPayload);
       setReplyDraft('');
+      clearPendingMedia();
+    } catch (err) {
+      setComposerError(err instanceof Error ? err.message : 'Failed to send reply.');
     } finally {
       setSendingReply(false);
     }
@@ -1226,6 +1435,34 @@ export const WebsiteChatsView: React.FC<WebsiteChatsViewProps> = ({
                                   </button>
                                 )}
 
+                                {mediaKind === 'video' && (
+                                  <video
+                                    src={safeMediaUrl}
+                                    controls
+                                    playsInline
+                                    preload="metadata"
+                                    onError={() =>
+                                      setBrokenMediaIds((prev) => ({ ...prev, [msg.id]: true }))
+                                    }
+                                    className="rounded-lg max-h-64 w-full bg-black"
+                                  />
+                                )}
+
+                                {mediaKind === 'audio' && (
+                                  <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-2">
+                                    <Volume2 className="w-4 h-4 text-[#075E54] shrink-0" />
+                                    <audio
+                                      src={safeMediaUrl}
+                                      controls
+                                      preload="metadata"
+                                      onError={() =>
+                                        setBrokenMediaIds((prev) => ({ ...prev, [msg.id]: true }))
+                                      }
+                                      className="h-8 w-56 max-w-full"
+                                    />
+                                  </div>
+                                )}
+
                                 {mediaKind === 'document' && (
                                   <div className="flex items-center justify-between gap-3 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
                                     <div className="flex items-center gap-2 min-w-0">
@@ -1304,27 +1541,161 @@ export const WebsiteChatsView: React.FC<WebsiteChatsViewProps> = ({
                   </div>
 
                   {/* Manual Human Coordinator Reply Composer */}
-                  <form
-                    onSubmit={handleManualSubmit}
-                    className="bg-[#F0F2F5] border-t border-slate-200 px-3 pt-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom,0px))] flex items-center gap-2 shrink-0"
-                  >
-                    <input
-                      type="text"
-                      value={replyDraft}
-                      onChange={(e) => setReplyDraft(e.target.value)}
-                      placeholder={`Reply live to ${activeConv.contactName}...`}
-                      className="flex-1 min-h-[44px] bg-white border border-slate-200 rounded-xl lg:rounded-lg px-3.5 py-2 text-[16px] sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-700/20 focus:border-emerald-700"
-                    />
-                    <button
-                      type="submit"
-                      disabled={sendingReply || !replyDraft.trim()}
-                      aria-label="Send reply"
-                      className="min-h-[44px] min-w-[44px] px-3.5 sm:px-4 py-2 bg-[#075E54] hover:bg-[#064E46] text-white text-xs font-medium rounded-xl lg:rounded-lg transition-colors flex items-center justify-center gap-1.5 shrink-0 disabled:opacity-45"
-                    >
-                      <Send className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
-                      <span className="hidden sm:inline">Send Reply</span>
-                    </button>
-                  </form>
+                  <div className="bg-[#F0F2F5] border-t border-slate-200 px-3 pt-2 pb-[calc(0.625rem+env(safe-area-inset-bottom,0px))] space-y-2 shrink-0">
+                    {composerError && (
+                      <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-1.5">
+                        {composerError}
+                      </p>
+                    )}
+
+                    {isRecording && (
+                      <div className="flex items-center justify-between gap-2 bg-red-50 border border-red-200 rounded-xl px-3 py-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="w-2.5 h-2.5 rounded-full bg-red-600 shrink-0" />
+                          <span className="text-xs font-semibold text-red-900">
+                            Recording voice note
+                          </span>
+                          <span className="text-xs font-mono text-red-700 tabular-nums">
+                            {formatRecordingDuration(recordingSeconds)}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleStopRecording(true)}
+                            className="min-h-[36px] px-2.5 py-1 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleStopRecording(false)}
+                            className="min-h-[36px] px-3 py-1 text-xs font-medium text-white bg-red-600 hover:bg-red-700 rounded-lg flex items-center gap-1"
+                          >
+                            <Square className="w-3 h-3 fill-current" />
+                            <span>Stop &amp; Preview</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {pendingMedia && !isRecording && (
+                      <div className="flex flex-wrap items-center justify-between gap-2.5 bg-white border border-slate-200 rounded-xl px-3 py-2">
+                        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                          {pendingMedia.kind === 'image' && pendingMedia.previewUrl ? (
+                            <img
+                              src={pendingMedia.previewUrl}
+                              alt={pendingMedia.name}
+                              className="w-10 h-10 rounded-lg object-cover border border-slate-200 shrink-0"
+                            />
+                          ) : pendingMedia.kind === 'audio' ? (
+                            <Volume2 className="w-4 h-4 text-[#075E54] shrink-0" />
+                          ) : pendingMedia.kind === 'video' ? (
+                            <Film className="w-4 h-4 text-[#075E54] shrink-0" />
+                          ) : (
+                            <FileText className="w-4 h-4 text-[#075E54] shrink-0" />
+                          )}
+
+                          {pendingMedia.kind === 'audio' && pendingMedia.previewUrl ? (
+                            <audio
+                              src={pendingMedia.previewUrl}
+                              controls
+                              className="h-8 w-full sm:w-56 max-w-full"
+                            />
+                          ) : (
+                            <div className="min-w-0 flex-1">
+                              <p className="text-xs font-medium text-slate-900 truncate">
+                                {pendingMedia.name}
+                              </p>
+                              <p className="text-[11px] text-slate-500">
+                                {pendingMedia.kind} · {pendingMedia.sizeLabel}
+                              </p>
+                            </div>
+                          )}
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={clearPendingMedia}
+                          aria-label="Remove attachment"
+                          className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-slate-500 hover:text-red-700 hover:bg-red-50 shrink-0"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    )}
+
+                    <form onSubmit={handleManualSubmit} className="flex items-center gap-1.5 sm:gap-2">
+                      <input
+                        ref={fileInputRef}
+                        type="file"
+                        accept={OUTBOUND_MEDIA_ACCEPT}
+                        onChange={(e) => void handleFileChange(e)}
+                        className="hidden"
+                      />
+                      <button
+                        type="button"
+                        disabled={sendingReply || isRecording}
+                        onClick={() => fileInputRef.current?.click()}
+                        title="Attach photo, video, audio, or PDF/DOCX"
+                        aria-label="Attach media or document"
+                        className="min-h-[44px] min-w-[44px] bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-xl lg:rounded-lg flex items-center justify-center shrink-0 transition-colors disabled:opacity-45"
+                      >
+                        <Paperclip className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={sendingReply}
+                        onClick={() => {
+                          if (isRecording) {
+                            handleStopRecording(false);
+                          } else {
+                            void handleStartRecording();
+                          }
+                        }}
+                        title={isRecording ? 'Stop recording' : 'Record voice message'}
+                        aria-label={isRecording ? 'Stop voice recording' : 'Record voice message'}
+                        className={`min-h-[44px] min-w-[44px] rounded-xl lg:rounded-lg border flex items-center justify-center shrink-0 transition-colors disabled:opacity-45 ${
+                          isRecording
+                            ? 'bg-red-600 border-red-600 text-white hover:bg-red-700'
+                            : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        {isRecording ? <Square className="w-4 h-4 fill-current" /> : <Mic className="w-4 h-4" />}
+                      </button>
+                      <input
+                        type="text"
+                        value={replyDraft}
+                        onChange={(e) => setReplyDraft(e.target.value)}
+                        disabled={pendingMedia?.kind === 'audio'}
+                        placeholder={
+                          pendingMedia?.kind === 'audio'
+                            ? 'Voice note ready — tap Send Voice'
+                            : pendingMedia
+                            ? 'Add optional caption...'
+                            : `Reply live to ${activeConv.contactName}...`
+                        }
+                        className="flex-1 min-w-0 min-h-[44px] bg-white border border-slate-200 rounded-xl lg:rounded-lg px-3.5 py-2 text-[16px] sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-700/20 focus:border-emerald-700 disabled:bg-slate-50 disabled:text-slate-500"
+                      />
+                      <button
+                        type="submit"
+                        disabled={sendingReply || isRecording || (!replyDraft.trim() && !pendingMedia)}
+                        aria-label="Send reply"
+                        className="min-h-[44px] min-w-[44px] px-3.5 sm:px-4 py-2 bg-[#075E54] hover:bg-[#064E46] text-white text-xs font-medium rounded-xl lg:rounded-lg transition-colors flex items-center justify-center gap-1.5 shrink-0 disabled:opacity-45"
+                      >
+                        <Send className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                        <span className="hidden sm:inline">
+                          {sendingReply
+                            ? 'Sending...'
+                            : pendingMedia?.kind === 'audio'
+                            ? 'Send Voice'
+                            : pendingMedia
+                            ? 'Send Media'
+                            : 'Send Reply'}
+                        </span>
+                      </button>
+                    </form>
+                  </div>
                 </>
               ) : null}
             </div>

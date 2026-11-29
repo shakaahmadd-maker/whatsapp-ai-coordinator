@@ -1,5 +1,16 @@
 import React, { useEffect, useState } from 'react';
-import { BellRing, Check, CheckCircle2, Copy, AlertTriangle, Send, RefreshCw, Globe } from 'lucide-react';
+import {
+  BellRing,
+  Check,
+  CheckCircle2,
+  Copy,
+  AlertTriangle,
+  Send,
+  RefreshCw,
+  Globe,
+  Smartphone,
+  BellOff,
+} from 'lucide-react';
 import type {
   AdminNotificationSettings,
   KnowledgeBaseConfig,
@@ -18,6 +29,29 @@ interface WhatsAppSetupViewProps {
   onTriggerTestIncoming: (phone: string, contactName: string, text: string) => Promise<void>;
   onNavigateInbox: () => void;
   onNavigateWebchat: () => void;
+  pwaInstall?: {
+    isInstallable: boolean;
+    isInstalled: boolean;
+    isIOS: boolean;
+    install: () => Promise<boolean>;
+  };
+  browserPush?: {
+    supported: boolean;
+    pushCapable: boolean;
+    permission: NotificationPermission;
+    isSubscribed: boolean;
+    subscriberCount: number;
+    busy: boolean;
+    pushError: string | null;
+    enableNotifications: () => Promise<boolean>;
+    disableNotifications: () => Promise<void>;
+    sendPushBroadcast: (opts: { title: string; body: string; url?: string }) => Promise<{
+      delivered?: number;
+      failed?: number;
+      subscriberCount?: number;
+    }>;
+  };
+  onOpenIOSInstall?: () => void;
 }
 
 const GRAPH_VERSIONS = ['v27.0', 'v26.0', 'v25.0', 'v24.0', 'v23.0', 'v22.0', 'v21.0'];
@@ -33,6 +67,9 @@ export const WhatsAppSetupView: React.FC<WhatsAppSetupViewProps> = ({
   onTriggerTestIncoming,
   onNavigateInbox,
   onNavigateWebchat,
+  pwaInstall,
+  browserPush,
+  onOpenIOSInstall,
 }) => {
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [copiedPrompt, setCopiedPrompt] = useState(false);
@@ -57,6 +94,15 @@ export const WhatsAppSetupView: React.FC<WhatsAppSetupViewProps> = ({
     type: 'success' | 'error' | 'info';
     text: string;
   } | null>(null);
+  const [pushTitle, setPushTitle] = useState('Coordinator Studio Alert');
+  const [pushBody, setPushBody] = useState(
+    'New student update — tap to open Live Inbox in Coordinator Studio.'
+  );
+  const [pushFeedback, setPushFeedback] = useState<{
+    type: 'success' | 'error' | 'info';
+    text: string;
+  } | null>(null);
+  const [sendingPush, setSendingPush] = useState(false);
   const [testPhone, setTestPhone] = useState('447700900123');
   const [testName, setTestName] = useState('Zainab Khan');
   const [testMessage, setTestMessage] = useState(
@@ -723,6 +769,197 @@ export const WhatsAppSetupView: React.FC<WhatsAppSetupViewProps> = ({
           )}
         </form>
       </div>
+
+      {/* Section 1.30: Browser & Home-Screen Popup Notifications */}
+      {browserPush && (
+        <div className="bg-white border border-slate-200 rounded-2xl lg:rounded-xl p-4 sm:p-6 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 pb-4 border-b border-slate-200">
+            <div className="flex items-start gap-3">
+              <div className="w-9 h-9 rounded-lg bg-emerald-50 border border-emerald-200 flex items-center justify-center shrink-0">
+                <Smartphone className="w-4 h-4 text-[#075E54]" />
+              </div>
+              <div>
+                <h2 className="text-sm font-display font-semibold text-slate-900">
+                  Browser &amp; Home-Screen Popup Notifications
+                </h2>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  Automatically pops up notifications on your desktop or phone Home Screen when new WhatsApp or Website messages arrive — or send a popup notice anytime below.
+                </p>
+                <p className="text-[11px] text-slate-500 mt-1 tabular-nums">
+                  Permission: <span className="font-medium text-slate-700">{browserPush.permission}</span>
+                  {' · '}
+                  Subscribed devices:{' '}
+                  <span className="font-medium text-slate-700">{browserPush.subscriberCount}</span>
+                  {pwaInstall?.isInstalled ? ' · Installed on Home Screen' : ''}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {!pwaInstall?.isInstalled && (pwaInstall?.isInstallable || pwaInstall?.isIOS) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (pwaInstall.isInstallable) {
+                      void pwaInstall.install();
+                    } else {
+                      onOpenIOSInstall?.();
+                    }
+                  }}
+                  className="min-h-[44px] sm:min-h-0 px-3.5 py-2 sm:py-1.5 text-xs font-medium text-[#075E54] bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-xl sm:rounded-lg flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <Smartphone className="w-3.5 h-3.5" />
+                  <span>Add to Home Screen</span>
+                </button>
+              )}
+
+              {browserPush.isSubscribed ? (
+                <button
+                  type="button"
+                  disabled={browserPush.busy}
+                  onClick={async () => {
+                    setPushFeedback(null);
+                    await browserPush.disableNotifications();
+                    setPushFeedback({
+                      type: 'info',
+                      text: 'Turned off popup notifications for this device.',
+                    });
+                  }}
+                  className="min-h-[44px] sm:min-h-0 px-3.5 py-2 sm:py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-xl sm:rounded-lg flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50"
+                >
+                  <BellOff className="w-3.5 h-3.5" />
+                  <span>Disable on This Device</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={browserPush.busy}
+                  onClick={async () => {
+                    setPushFeedback(null);
+                    const ok = await browserPush.enableNotifications();
+                    if (ok) {
+                      setPushFeedback({
+                        type: 'success',
+                        text: 'Popup notifications enabled for this device!',
+                      });
+                    }
+                  }}
+                  className="min-h-[44px] sm:min-h-0 px-4 py-2 sm:py-1.5 text-xs font-medium text-white bg-[#075E54] hover:bg-[#064E46] rounded-xl sm:rounded-lg flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50"
+                >
+                  <BellRing className="w-3.5 h-3.5" />
+                  <span>{browserPush.busy ? 'Enabling...' : 'Enable Popup Notifications'}</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {pwaInstall?.isIOS && !pwaInstall.isInstalled && (
+            <p className="text-[11px] text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+              On iPhone/iPad, tap <strong>Add to Home Screen</strong> above first, open Coordinator Studio from your Home Screen icon, then tap <strong>Enable Popup Notifications</strong>.
+            </p>
+          )}
+
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!pushBody.trim() || sendingPush) return;
+              setSendingPush(true);
+              setPushFeedback(null);
+              try {
+                const result = await browserPush.sendPushBroadcast({
+                  title: pushTitle.trim() || 'Coordinator Studio',
+                  body: pushBody.trim(),
+                  url: '/',
+                });
+                if ((result.delivered || 0) > 0) {
+                  setPushFeedback({
+                    type: 'success',
+                    text: `Popup notification sent to ${result.delivered} subscribed device${result.delivered === 1 ? '' : 's'}.`,
+                  });
+                } else if (browserPush.permission === 'granted') {
+                  setPushFeedback({
+                    type: 'info',
+                    text: 'Displayed popup notification in this browser. Enable background push on mobile/desktop devices to reach closed tabs too.',
+                  });
+                } else {
+                  setPushFeedback({
+                    type: 'info',
+                    text: 'No devices are subscribed yet — click "Enable Popup Notifications" on your phone or browser first.',
+                  });
+                }
+              } catch (err) {
+                setPushFeedback({
+                  type: 'error',
+                  text: err instanceof Error ? err.message : 'Failed to send popup notification.',
+                });
+              } finally {
+                setSendingPush(false);
+              }
+            }}
+            className="space-y-3"
+          >
+            <p className="text-xs font-semibold text-slate-800">
+              Send Custom Popup Notification Anytime
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div>
+                <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                  Popup Title
+                </label>
+                <input
+                  type="text"
+                  value={pushTitle}
+                  onChange={(e) => {
+                    setPushTitle(e.target.value);
+                    setPushFeedback(null);
+                  }}
+                  placeholder="Coordinator Studio Alert"
+                  className="w-full min-h-[44px] sm:min-h-0 px-3 py-2 text-[16px] sm:text-xs bg-white border border-slate-200 rounded-xl sm:rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-700/20 focus:border-emerald-700"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                  Popup Message
+                </label>
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                  <input
+                    type="text"
+                    value={pushBody}
+                    onChange={(e) => {
+                      setPushBody(e.target.value);
+                      setPushFeedback(null);
+                    }}
+                    placeholder="Type notification message to pop up on subscribed devices..."
+                    className="flex-1 min-h-[44px] sm:min-h-0 px-3 py-2 text-[16px] sm:text-xs bg-white border border-slate-200 rounded-xl sm:rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-700/20 focus:border-emerald-700"
+                  />
+                  <button
+                    type="submit"
+                    disabled={sendingPush || !pushBody.trim()}
+                    className="min-h-[44px] sm:min-h-0 px-4 py-2 text-xs font-medium text-white bg-[#075E54] hover:bg-[#064E46] rounded-xl sm:rounded-lg transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-50"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    <span>{sendingPush ? 'Sending...' : 'Send Popup Now'}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {(pushFeedback || browserPush.pushError) && (
+              <div
+                className={`rounded-lg border px-3 py-2 text-xs font-medium ${
+                  pushFeedback?.type === 'success'
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                    : pushFeedback?.type === 'error' || browserPush.pushError
+                    ? 'bg-red-50 border-red-200 text-red-900'
+                    : 'bg-slate-50 border-slate-200 text-slate-800'
+                }`}
+              >
+                {pushFeedback?.text || browserPush.pushError}
+              </div>
+            )}
+          </form>
+        </div>
+      )}
 
       {/* Section 1.35: Website Chat Widget Embed (university-tutors.com) */}
       <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
