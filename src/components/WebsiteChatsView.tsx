@@ -25,6 +25,8 @@ import {
   Mail,
   Phone,
   Code2,
+  Pencil,
+  History,
 } from 'lucide-react';
 import type { LiveConversation, LiveConversationMessage } from '../types/agent';
 import { WhatsAppText } from './WhatsAppText';
@@ -39,6 +41,7 @@ export interface TestWebsiteMessagePayload {
 
 interface WebsiteChatsViewProps {
   conversations: LiveConversation[];
+  allConversations?: LiveConversation[];
   focusedSessionId?: string | null;
   allowedOrigins?: string[];
   businessName: string;
@@ -47,9 +50,24 @@ interface WebsiteChatsViewProps {
   onToggleAiPause: (sessionId: string, aiPaused: boolean) => Promise<void>;
   onSaveChatInstructions: (sessionId: string, instructions: string) => Promise<void>;
   onTriggerAiFollowUp: (sessionId: string, instructions: string) => Promise<void>;
+  onSaveClientContact?: (sessionId: string, email: string) => Promise<void>;
+  onOpenConversation?: (phone: string, channel: 'whatsapp' | 'website') => void;
   onTriggerTestWebsiteMessage: (payload: TestWebsiteMessagePayload) => Promise<string | null>;
   onNavigateSetup: () => void;
   onMobileThreadOpenChange?: (isOpen: boolean) => void;
+}
+
+function normalizeEmailValue(raw?: string): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim().toLowerCase();
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(trimmed) ? trimmed : null;
+}
+
+function formatHistoryDate(iso?: string): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 
 function sanitizeAttrValue(value: string): string {
@@ -106,6 +124,7 @@ function getEffectiveMediaKind(
 
 export const WebsiteChatsView: React.FC<WebsiteChatsViewProps> = ({
   conversations,
+  allConversations,
   focusedSessionId,
   allowedOrigins,
   businessName,
@@ -114,6 +133,8 @@ export const WebsiteChatsView: React.FC<WebsiteChatsViewProps> = ({
   onToggleAiPause,
   onSaveChatInstructions,
   onTriggerAiFollowUp,
+  onSaveClientContact,
+  onOpenConversation,
   onTriggerTestWebsiteMessage,
   onNavigateSetup,
   onMobileThreadOpenChange,
@@ -158,11 +179,28 @@ export const WebsiteChatsView: React.FC<WebsiteChatsViewProps> = ({
     text: string;
   } | null>(null);
 
+  const [editingEmail, setEditingEmail] = useState(false);
+  const [emailDraft, setEmailDraft] = useState('');
+  const [savingEmail, setSavingEmail] = useState(false);
+  const [emailError, setEmailError] = useState<string | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [exportingCsv, setExportingCsv] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
+
   const endRef = useRef<HTMLDivElement>(null);
 
   const studioOrigin =
     typeof window !== 'undefined' ? window.location.origin : 'https://your-studio-domain.com';
   const embedSnippet = buildEmbedSnippet(studioOrigin, businessName, agentName);
+
+  const combinedPool = allConversations && allConversations.length > 0 ? allConversations : conversations;
+  const emailVisitCounts = new Map<string, number>();
+  for (const c of combinedPool) {
+    const norm = normalizeEmailValue(c.visitorEmail);
+    if (norm) {
+      emailVisitCounts.set(norm, (emailVisitCounts.get(norm) || 0) + 1);
+    }
+  }
 
   const filteredConversations = conversations.filter((conv) => {
     const q = searchQuery.trim().toLowerCase();
@@ -203,7 +241,11 @@ export const WebsiteChatsView: React.FC<WebsiteChatsViewProps> = ({
   useEffect(() => {
     setInstructionsDraft(activeConv?.customInstructions || '');
     setInstructionsFeedback(null);
-  }, [activeConv?.phone, activeConv?.customInstructions]);
+    setEditingEmail(false);
+    setEmailDraft(activeConv?.visitorEmail || '');
+    setEmailError(null);
+    setHistoryOpen(false);
+  }, [activeConv?.phone, activeConv?.customInstructions, activeConv?.visitorEmail]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -330,7 +372,62 @@ export const WebsiteChatsView: React.FC<WebsiteChatsViewProps> = ({
     }
   };
 
+  const handleExportCsv = async () => {
+    if (exportingCsv) return;
+    setExportingCsv(true);
+    setExportError(null);
+    try {
+      const res = await fetch('/api/clients/export.csv?channel=website');
+      if (!res.ok) {
+        throw new Error('Could not export website client leads.');
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'university-tutors-website-clients.csv';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (err) {
+      setExportError(err instanceof Error ? err.message : 'Export failed.');
+    } finally {
+      setExportingCsv(false);
+    }
+  };
+
+  const handleSaveEmail = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (!activeConv || !onSaveClientContact || savingEmail) return;
+    const trimmed = emailDraft.trim();
+    if (trimmed && !normalizeEmailValue(trimmed)) {
+      setEmailError('Enter a valid email address.');
+      return;
+    }
+    setSavingEmail(true);
+    setEmailError(null);
+    try {
+      await onSaveClientContact(activeConv.phone, trimmed);
+      setEditingEmail(false);
+    } catch (err) {
+      setEmailError(err instanceof Error ? err.message : 'Could not save email.');
+    } finally {
+      setSavingEmail(false);
+    }
+  };
+
   const activeSafePage = getSafeExternalUrl(activeConv?.pageUrl);
+  const activeNormalizedEmail = normalizeEmailValue(activeConv?.visitorEmail);
+  const priorChats = activeNormalizedEmail
+    ? combinedPool
+        .filter(
+          (c) =>
+            c.phone !== activeConv?.phone &&
+            normalizeEmailValue(c.visitorEmail) === activeNormalizedEmail
+        )
+        .sort((a, b) => (b.lastActiveAt || '').localeCompare(a.lastActiveAt || ''))
+    : [];
 
   return (
     <>
@@ -501,32 +598,49 @@ export const WebsiteChatsView: React.FC<WebsiteChatsViewProps> = ({
               }`}
             >
               <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <h2 className="text-sm font-display font-semibold text-slate-900">
+                <div className="flex items-center gap-2 min-w-0">
+                  <h2 className="text-sm font-display font-semibold text-slate-900 truncate">
                     Website Visitors
                   </h2>
-                  <span className="text-xs text-slate-500 tabular-nums">
+                  <span className="text-xs text-slate-500 tabular-nums shrink-0">
                     ({conversations.length})
                   </span>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setShowTestPanel((v) => !v)}
-                  className="min-h-[38px] lg:min-h-0 px-3 py-1.5 lg:px-2.5 lg:py-1 text-xs lg:text-[11px] font-medium text-[#075E54] bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-lg lg:rounded-md transition-colors flex items-center gap-1.5 whitespace-nowrap"
-                >
-                  {showTestPanel ? (
-                    <>
-                      <X className="w-3.5 h-3.5" />
-                      <span>Close Test</span>
-                    </>
-                  ) : (
-                    <>
-                      <FlaskConical className="w-3.5 h-3.5" />
-                      <span>Simulate</span>
-                    </>
-                  )}
-                </button>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => void handleExportCsv()}
+                    disabled={exportingCsv}
+                    title="Download Website Clients CSV"
+                    className="min-h-[38px] lg:min-h-0 px-2.5 py-1.5 lg:py-1 text-xs lg:text-[11px] font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg lg:rounded-md transition-colors flex items-center gap-1 whitespace-nowrap disabled:opacity-50"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">{exportingCsv ? 'Exporting...' : 'Export CSV'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowTestPanel((v) => !v)}
+                    className="min-h-[38px] lg:min-h-0 px-3 py-1.5 lg:px-2.5 lg:py-1 text-xs lg:text-[11px] font-medium text-[#075E54] bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-lg lg:rounded-md transition-colors flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    {showTestPanel ? (
+                      <>
+                        <X className="w-3.5 h-3.5" />
+                        <span>Close Test</span>
+                      </>
+                    ) : (
+                      <>
+                        <FlaskConical className="w-3.5 h-3.5" />
+                        <span>Simulate</span>
+                      </>
+                    )}
+                  </button>
+                </div>
               </div>
+              {exportError && (
+                <p className="px-4 py-2 text-[11px] text-red-700 bg-red-50 border-b border-red-200">
+                  {exportError}
+                </p>
+              )}
 
               {/* Search Bar */}
               <div className="px-3.5 py-2.5 border-b border-slate-100 bg-slate-50/60">
@@ -660,7 +774,19 @@ export const WebsiteChatsView: React.FC<WebsiteChatsViewProps> = ({
                           </div>
                           <div className="flex items-center justify-between gap-2 mt-0.5">
                             <span className="text-[11px] text-slate-500 truncate">{subtitle}</span>
-                            <div className="flex items-center gap-2 shrink-0">
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {(() => {
+                                const norm = normalizeEmailValue(conv.visitorEmail);
+                                const visitCount = norm ? emailVisitCounts.get(norm) || 1 : 1;
+                                return visitCount > 1 ? (
+                                  <span
+                                    title={`${visitCount} chats linked to ${norm}`}
+                                    className="text-[10px] font-medium text-slate-500 tabular-nums"
+                                  >
+                                    {visitCount} chats ·
+                                  </span>
+                                ) : null;
+                              })()}
                               {conv.customInstructions?.trim() && (
                                 <span
                                   title="Custom Gemini instructions active for this chat"
@@ -733,11 +859,26 @@ export const WebsiteChatsView: React.FC<WebsiteChatsViewProps> = ({
                           <h3 className="text-sm font-display font-semibold text-slate-900 truncate">
                             {activeConv.contactName}
                           </h3>
-                          {activeConv.visitorEmail && (
+                          {!editingEmail && activeConv.visitorEmail && (
                             <span className="hidden sm:inline-flex items-center gap-1 text-xs text-slate-500 truncate">
                               <Mail className="w-3 h-3 shrink-0" />
                               <span className="truncate">{activeConv.visitorEmail}</span>
                             </span>
+                          )}
+                          {onSaveClientContact && !editingEmail && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEmailDraft(activeConv.visitorEmail || '');
+                                setEmailError(null);
+                                setEditingEmail(true);
+                              }}
+                              title={activeConv.visitorEmail ? 'Edit visitor email' : 'Add visitor email'}
+                              className="inline-flex items-center gap-1 text-[11px] font-medium text-[#075E54] hover:underline shrink-0"
+                            >
+                              <Pencil className="w-3 h-3" />
+                              <span>{activeConv.visitorEmail ? 'Edit' : 'Add Email'}</span>
+                            </button>
                           )}
                           {activeConv.visitorPhone && (
                             <span className="hidden sm:inline-flex items-center gap-1 font-mono text-xs text-slate-500">
@@ -746,31 +887,74 @@ export const WebsiteChatsView: React.FC<WebsiteChatsViewProps> = ({
                             </span>
                           )}
                         </div>
-                        <div className="flex flex-wrap items-center gap-1.5 text-[11px] sm:text-xs text-slate-500 mt-0.5">
-                          <span className="truncate">
-                            {activeConv.visitorEmail
-                              ? activeConv.visitorEmail
-                              : [
+                        {editingEmail ? (
+                          <form onSubmit={handleSaveEmail} className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                            <input
+                              type="email"
+                              value={emailDraft}
+                              onChange={(e) => {
+                                setEmailDraft(e.target.value);
+                                setEmailError(null);
+                              }}
+                              placeholder="student@university.edu"
+                              className="px-2.5 py-1 text-[16px] sm:text-xs bg-white border border-slate-300 rounded-md text-slate-900 focus:outline-none focus:border-emerald-700 min-w-[180px]"
+                            />
+                            <button
+                              type="submit"
+                              disabled={savingEmail}
+                              className="px-2.5 py-1 text-[11px] font-medium text-white bg-[#075E54] hover:bg-[#064E46] rounded-md disabled:opacity-50"
+                            >
+                              {savingEmail ? 'Saving...' : 'Save'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingEmail(false);
+                                setEmailError(null);
+                              }}
+                              className="px-2 py-1 text-[11px] font-medium text-slate-600 hover:text-slate-900"
+                            >
+                              Cancel
+                            </button>
+                            {emailError && (
+                              <span className="text-[11px] text-red-700 w-full">{emailError}</span>
+                            )}
+                          </form>
+                        ) : (
+                          <div className="flex flex-wrap items-center gap-1.5 text-[11px] sm:text-xs text-slate-500 mt-0.5">
+                            <span className="truncate">
+                              {activeConv.visitorEmail ? (
+                                <>
+                                  <span className="sm:hidden">{activeConv.visitorEmail} · </span>
+                                  {[
+                                    activeConv.leadProfile?.subject || 'Subject pending',
+                                    activeConv.leadProfile?.academicLevel || 'Level pending',
+                                  ].join(' · ')}
+                                </>
+                              ) : (
+                                [
                                   activeConv.leadProfile?.subject || 'Subject pending',
                                   activeConv.leadProfile?.academicLevel || 'Level pending',
-                                ].join(' · ')}
-                          </span>
-                          {activeSafePage && (
-                            <>
-                              <span className="hidden sm:inline">·</span>
-                              <a
-                                href={activeSafePage.href}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="hidden sm:inline-flex items-center gap-1 text-[#075E54] hover:underline truncate max-w-[240px]"
-                                title={activeSafePage.href}
-                              >
-                                <span className="truncate">{activeSafePage.label}</span>
-                                <ExternalLink className="w-3 h-3 shrink-0" />
-                              </a>
-                            </>
-                          )}
-                        </div>
+                                ].join(' · ')
+                              )}
+                            </span>
+                            {activeSafePage && (
+                              <>
+                                <span className="hidden sm:inline">·</span>
+                                <a
+                                  href={activeSafePage.href}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="hidden sm:inline-flex items-center gap-1 text-[#075E54] hover:underline truncate max-w-[240px]"
+                                  title={activeSafePage.href}
+                                >
+                                  <span className="truncate">{activeSafePage.label}</span>
+                                  <ExternalLink className="w-3 h-3 shrink-0" />
+                                </a>
+                              </>
+                            )}
+                          </div>
+                        )}
                       </div>
                     </div>
 
@@ -901,6 +1085,85 @@ export const WebsiteChatsView: React.FC<WebsiteChatsViewProps> = ({
                       </form>
                     )}
                   </div>
+
+                  {/* Returning Visitor History (linked by verified email across Website & WhatsApp) */}
+                  {priorChats.length > 0 && activeNormalizedEmail && (
+                    <div className="bg-emerald-50/50 border-b border-emerald-200/80 px-4 sm:px-5 py-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setHistoryOpen((prev) => !prev)}
+                        className="w-full min-h-[34px] flex items-center justify-between gap-3 text-left"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <History className="w-3.5 h-3.5 text-[#075E54] shrink-0" />
+                          <span className="text-xs font-semibold text-slate-800 truncate">
+                            Client History ({priorChats.length} previous{' '}
+                            {priorChats.length === 1 ? 'chat' : 'chats'})
+                          </span>
+                          <span className="hidden sm:inline text-[11px] text-slate-600 truncate">
+                            · Returning client ({activeNormalizedEmail})
+                          </span>
+                        </div>
+                        <span className="text-slate-500 shrink-0">
+                          {historyOpen ? (
+                            <ChevronUp className="w-4 h-4" />
+                          ) : (
+                            <ChevronDown className="w-4 h-4" />
+                          )}
+                        </span>
+                      </button>
+
+                      {historyOpen && (
+                        <div className="mt-2 space-y-1.5 max-h-44 overflow-y-auto pr-1">
+                          {priorChats.map((prevConv) => {
+                            const prevLastMsg = prevConv.messages[prevConv.messages.length - 1];
+                            const prevChannelLabel =
+                              prevConv.channel === 'website' ? 'Website' : 'WhatsApp';
+                            const prevDate =
+                              formatHistoryDate(prevConv.lastActiveAt) ||
+                              prevLastMsg?.timestamp ||
+                              '';
+                            return (
+                              <div
+                                key={prevConv.phone}
+                                className="flex items-center justify-between gap-3 bg-white border border-slate-200 rounded-lg px-3 py-2"
+                              >
+                                <div className="min-w-0 flex-1">
+                                  <p className="text-[11px] font-medium text-slate-900 truncate">
+                                    {prevChannelLabel}
+                                    {prevDate ? ` · ${prevDate}` : ''}
+                                    {prevConv.leadProfile?.subject
+                                      ? ` · ${prevConv.leadProfile.subject}`
+                                      : ''}
+                                    {prevConv.leadProfile?.academicLevel
+                                      ? ` · ${prevConv.leadProfile.academicLevel}`
+                                      : ''}
+                                  </p>
+                                  <p className="text-[11px] text-slate-500 truncate mt-0.5">
+                                    {prevLastMsg?.text || `${prevConv.messages.length} messages`}
+                                  </p>
+                                </div>
+                                {onOpenConversation && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onOpenConversation(
+                                        prevConv.phone,
+                                        prevConv.channel === 'website' ? 'website' : 'whatsapp'
+                                      )
+                                    }
+                                    className="px-2.5 py-1 text-[11px] font-medium text-[#075E54] bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-md shrink-0"
+                                  >
+                                    Open Thread
+                                  </button>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   {/* Messages */}
                   <div className="flex-1 overflow-y-auto bg-slate-50/70 p-4 space-y-3">

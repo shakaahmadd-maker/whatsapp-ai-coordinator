@@ -45,21 +45,34 @@ export function buildEmbeddableWidgetScript(defaults: WidgetScriptDefaults): str
   var BRAND_NAME = (scriptEl && scriptEl.getAttribute('data-brand')) || DEFAULTS.brandName || 'University-Tutors';
   var AGENT_NAME = (scriptEl && scriptEl.getAttribute('data-agent')) || DEFAULTS.agentName || 'Sara';
 
+  var EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+  function isValidEmail(val) {
+    return typeof val === 'string' && EMAIL_REGEX.test(val.trim());
+  }
+
   // In-memory session state (no tokens stored in localStorage/sessionStorage)
   var sessionId = null;
   var sessionToken = null;
   var isOpen = false;
   var isSending = false;
+  var isStartingSession = false;
   var pollTimer = null;
   var renderedMessages = [];
   var pendingFile = null;
   var visitorInfo = { name: '', email: '', phone: '' };
+  var hasPrefilledValidEmail = false;
 
   try {
     var prefill = window.UniversityTutorsChatUser;
     if (prefill && typeof prefill === 'object') {
       if (typeof prefill.name === 'string') visitorInfo.name = prefill.name.trim().slice(0, 80);
-      if (typeof prefill.email === 'string') visitorInfo.email = prefill.email.trim().slice(0, 120);
+      if (typeof prefill.email === 'string') {
+        var trimmedEmail = prefill.email.trim().slice(0, 120).toLowerCase();
+        if (isValidEmail(trimmedEmail)) {
+          visitorInfo.email = trimmedEmail;
+          hasPrefilledValidEmail = true;
+        }
+      }
       if (typeof prefill.phone === 'string') visitorInfo.phone = prefill.phone.trim().slice(0, 30);
     }
   } catch (_) {}
@@ -86,13 +99,27 @@ export function buildEmbeddableWidgetScript(defaults: WidgetScriptDefaults): str
     '.ut-header { background: #075E54; color: #FFFFFF; padding: 14px 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-shrink: 0; }',
     '.ut-title { font-size: 15px; font-weight: 700; margin: 0; line-height: 1.2; }',
     '.ut-sub { font-size: 11px; opacity: 0.88; margin: 2px 0 0; }',
-    '.ut-close { background: rgba(255,255,255,0.14); border: none; color: #FFFFFF; width: 30px; height: 30px; border-radius: 8px; cursor: pointer; font-size: 18px; line-height: 1; display: inline-flex; align-items: center; justify-content: center; }',
+    '.ut-close { background: rgba(255,255,255,0.14); border: none; color: #FFFFFF; width: 32px; height: 32px; border-radius: 8px; cursor: pointer; font-size: 18px; line-height: 1; display: inline-flex; align-items: center; justify-content: center; }',
     '.ut-close:hover { background: rgba(255,255,255,0.24); }',
-    '.ut-profile { background: #F8FAFC; border-bottom: 1px solid #E2E8F0; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; flex-shrink: 0; }',
-    '.ut-profile-row { display: flex; gap: 6px; }',
-    '.ut-profile input { flex: 1; min-width: 0; font-size: 12px; padding: 6px 9px; border: 1px solid #CBD5E1; border-radius: 8px; background: #FFFFFF; color: #0F172A; outline: none; }',
-    '.ut-profile input:focus { border-color: #075E54; }',
-    '.ut-messages { flex: 1; overflow-y: auto; padding: 14px; background: #EFEAE2; display: flex; flex-direction: column; gap: 10px; }',
+    '.ut-identity { background: #F8FAFC; border-bottom: 1px solid #E2E8F0; padding: 7px 14px; font-size: 11px; color: #475569; display: none; align-items: center; justify-content: space-between; gap: 8px; flex-shrink: 0; }',
+    '.ut-identity.show { display: flex; }',
+    '.ut-identity-email { font-weight: 600; color: #0F172A; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',
+    '.ut-gate { flex: 1; overflow-y: auto; padding: 18px 16px; background: #F8FAFC; display: none; flex-direction: column; justify-content: center; gap: 14px; }',
+    '.ut-gate.show { display: flex; }',
+    '.ut-gate-card { background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 14px; padding: 16px; display: flex; flex-direction: column; gap: 12px; }',
+    '.ut-gate-title { margin: 0; font-size: 15px; font-weight: 700; color: #0F172A; }',
+    '.ut-gate-desc { margin: 0; font-size: 12px; line-height: 1.5; color: #475569; }',
+    '.ut-field { display: flex; flex-direction: column; gap: 4px; }',
+    '.ut-label { font-size: 11px; font-weight: 600; color: #334155; }',
+    '.ut-gate input { width: 100%; min-width: 0; font-size: 16px; padding: 9px 11px; border: 1px solid #CBD5E1; border-radius: 10px; background: #FFFFFF; color: #0F172A; outline: none; }',
+    '.ut-gate input:focus { border-color: #075E54; }',
+    '.ut-gate-error { display: none; font-size: 12px; color: #B91C1C; background: #FEF2F2; border: 1px solid #FECACA; border-radius: 8px; padding: 8px 10px; }',
+    '.ut-gate-error.show { display: block; }',
+    '.ut-gate-btn { width: 100%; min-height: 44px; border: none; border-radius: 10px; background: #075E54; color: #FFFFFF; font-size: 14px; font-weight: 600; cursor: pointer; }',
+    '.ut-gate-btn:hover { background: #064E46; }',
+    '.ut-gate-btn:disabled { opacity: 0.55; cursor: not-allowed; }',
+    '.ut-messages { flex: 1; overflow-y: auto; padding: 14px; background: #EFEAE2; display: none; flex-direction: column; gap: 10px; }',
+    '.ut-messages.show { display: flex; }',
     '.ut-row { display: flex; }',
     '.ut-row.user { justify-content: flex-end; }',
     '.ut-row.agent { justify-content: flex-start; }',
@@ -108,14 +135,16 @@ export function buildEmbeddableWidgetScript(defaults: WidgetScriptDefaults): str
     '.ut-attach-bar { display: none; align-items: center; justify-content: space-between; gap: 8px; background: #ECFDF5; border-top: 1px solid #A7F3D0; padding: 6px 12px; font-size: 11px; color: #065F46; }',
     '.ut-attach-bar.show { display: flex; }',
     '.ut-attach-clear { background: none; border: none; color: #065F46; cursor: pointer; font-weight: 700; font-size: 13px; }',
-    '.ut-form { display: flex; align-items: center; gap: 8px; padding: 10px 12px; background: #F0F2F5; border-top: 1px solid #E2E8F0; flex-shrink: 0; }',
-    '.ut-attach-btn { width: 34px; height: 34px; border-radius: 8px; border: 1px solid #CBD5E1; background: #FFFFFF; color: #334155; cursor: pointer; font-size: 16px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }',
+    '.ut-form { display: none; align-items: center; gap: 8px; padding: 10px 12px; background: #F0F2F5; border-top: 1px solid #E2E8F0; flex-shrink: 0; }',
+    '.ut-form.show { display: flex; }',
+    '.ut-attach-btn { width: 38px; height: 38px; border-radius: 8px; border: 1px solid #CBD5E1; background: #FFFFFF; color: #334155; cursor: pointer; font-size: 16px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }',
     '.ut-attach-btn:hover { background: #F8FAFC; }',
-    '.ut-input { flex: 1; min-width: 0; height: 36px; padding: 0 12px; border: 1px solid #CBD5E1; border-radius: 8px; font-size: 13px; background: #FFFFFF; color: #0F172A; outline: none; }',
+    '.ut-input { flex: 1; min-width: 0; height: 38px; padding: 0 12px; border: 1px solid #CBD5E1; border-radius: 8px; font-size: 16px; background: #FFFFFF; color: #0F172A; outline: none; }',
     '.ut-input:focus { border-color: #075E54; }',
-    '.ut-send { height: 36px; padding: 0 14px; border: none; border-radius: 8px; background: #075E54; color: #FFFFFF; font-size: 12px; font-weight: 600; cursor: pointer; flex-shrink: 0; }',
+    '.ut-send { height: 38px; padding: 0 14px; border: none; border-radius: 8px; background: #075E54; color: #FFFFFF; font-size: 13px; font-weight: 600; cursor: pointer; flex-shrink: 0; }',
     '.ut-send:hover { background: #064E46; }',
     '.ut-send:disabled { opacity: 0.45; cursor: not-allowed; }',
+    '@media (min-width: 640px) { .ut-gate input { font-size: 13px; } .ut-input { font-size: 13px; } }',
     '@media (max-width: 480px) { .ut-panel { width: calc(100vw - 24px); height: calc(100vh - 104px); } }',
   ].join('\\n');
   shadow.appendChild(style);
@@ -150,23 +179,88 @@ export function buildEmbeddableWidgetScript(defaults: WidgetScriptDefaults): str
   header.appendChild(closeBtn);
   panel.appendChild(header);
 
-  // Optional visitor details row
-  var profileBar = document.createElement('div');
-  profileBar.className = 'ut-profile';
-  var profileRow = document.createElement('div');
-  profileRow.className = 'ut-profile-row';
+  // Compact signed-in / chatting-as strip (visible once email is verified)
+  var identityBar = document.createElement('div');
+  identityBar.className = 'ut-identity';
+  var identityPrefix = document.createElement('span');
+  identityPrefix.textContent = hasPrefilledValidEmail ? 'Signed in as' : 'Chatting as';
+  var identityEmailEl = document.createElement('span');
+  identityEmailEl.className = 'ut-identity-email';
+  identityEmailEl.textContent = visitorInfo.email || '';
+  identityBar.appendChild(identityPrefix);
+  identityBar.appendChild(identityEmailEl);
+  panel.appendChild(identityBar);
+
+  // Pre-Chat Email Gate (auto-skipped if logged-in student email is already valid)
+  var gateForm = document.createElement('form');
+  gateForm.className = 'ut-gate';
+  gateForm.noValidate = true;
+
+  var gateCard = document.createElement('div');
+  gateCard.className = 'ut-gate-card';
+
+  var gateTitle = document.createElement('h3');
+  gateTitle.className = 'ut-gate-title';
+  gateTitle.textContent = 'Start a chat with ' + AGENT_NAME;
+
+  var gateDesc = document.createElement('p');
+  gateDesc.className = 'ut-gate-desc';
+  gateDesc.textContent = 'Enter your email so our academic coordinator can send your tutor quote and follow up if you close the page.';
+
+  var nameField = document.createElement('div');
+  nameField.className = 'ut-field';
+  var nameLabel = document.createElement('label');
+  nameLabel.className = 'ut-label';
+  nameLabel.textContent = 'Your Name (optional)';
   var nameInput = document.createElement('input');
   nameInput.type = 'text';
-  nameInput.placeholder = 'Your name (optional)';
+  nameInput.placeholder = 'e.g. Ayesha Khan';
   nameInput.value = visitorInfo.name;
-  var contactInput = document.createElement('input');
-  contactInput.type = 'text';
-  contactInput.placeholder = 'Email or WhatsApp (optional)';
-  contactInput.value = visitorInfo.email || visitorInfo.phone;
-  profileRow.appendChild(nameInput);
-  profileRow.appendChild(contactInput);
-  profileBar.appendChild(profileRow);
-  panel.appendChild(profileBar);
+  nameField.appendChild(nameLabel);
+  nameField.appendChild(nameInput);
+
+  var emailField = document.createElement('div');
+  emailField.className = 'ut-field';
+  var emailLabel = document.createElement('label');
+  emailLabel.className = 'ut-label';
+  emailLabel.textContent = 'Email Address *';
+  var emailInput = document.createElement('input');
+  emailInput.type = 'email';
+  emailInput.required = true;
+  emailInput.placeholder = 'you@university.edu';
+  emailInput.value = visitorInfo.email;
+  emailField.appendChild(emailLabel);
+  emailField.appendChild(emailInput);
+
+  var phoneField = document.createElement('div');
+  phoneField.className = 'ut-field';
+  var phoneLabel = document.createElement('label');
+  phoneLabel.className = 'ut-label';
+  phoneLabel.textContent = 'WhatsApp Number (optional)';
+  var phoneInput = document.createElement('input');
+  phoneInput.type = 'tel';
+  phoneInput.placeholder = '+1 / +92...';
+  phoneInput.value = visitorInfo.phone;
+  phoneField.appendChild(phoneLabel);
+  phoneField.appendChild(phoneInput);
+
+  var gateErrorEl = document.createElement('div');
+  gateErrorEl.className = 'ut-gate-error';
+
+  var gateBtn = document.createElement('button');
+  gateBtn.type = 'submit';
+  gateBtn.className = 'ut-gate-btn';
+  gateBtn.textContent = 'Start Chat';
+
+  gateCard.appendChild(gateTitle);
+  gateCard.appendChild(gateDesc);
+  gateCard.appendChild(emailField);
+  gateCard.appendChild(nameField);
+  gateCard.appendChild(phoneField);
+  gateCard.appendChild(gateErrorEl);
+  gateCard.appendChild(gateBtn);
+  gateForm.appendChild(gateCard);
+  panel.appendChild(gateForm);
 
   // Messages container
   var messagesEl = document.createElement('div');
@@ -236,6 +330,39 @@ export function buildEmbeddableWidgetScript(defaults: WidgetScriptDefaults): str
   wrap.appendChild(panel);
   wrap.appendChild(launcher);
   shadow.appendChild(wrap);
+
+  function needsEmailGate() {
+    return !sessionId && !isValidEmail(visitorInfo.email);
+  }
+
+  function syncViewMode() {
+    var showGate = needsEmailGate();
+    if (showGate) {
+      gateForm.classList.add('show');
+      messagesEl.classList.remove('show');
+      form.classList.remove('show');
+      identityBar.classList.remove('show');
+    } else {
+      gateForm.classList.remove('show');
+      messagesEl.classList.add('show');
+      form.classList.add('show');
+      identityEmailEl.textContent = visitorInfo.email;
+      identityPrefix.textContent = hasPrefilledValidEmail ? 'Signed in as' : 'Chatting as';
+      if (visitorInfo.email) {
+        identityBar.classList.add('show');
+      }
+    }
+  }
+
+  function showGateError(msg) {
+    if (!msg) {
+      gateErrorEl.classList.remove('show');
+      gateErrorEl.textContent = '';
+      return;
+    }
+    gateErrorEl.textContent = msg;
+    gateErrorEl.classList.add('show');
+  }
 
   function showError(msg) {
     if (!msg) {
@@ -330,10 +457,9 @@ export function buildEmbeddableWidgetScript(defaults: WidgetScriptDefaults): str
   }
 
   function getContactPayload() {
-    var name = nameInput.value.trim().slice(0, 80);
-    var contact = contactInput.value.trim().slice(0, 120);
-    var email = contact.indexOf('@') > 0 ? contact : visitorInfo.email || '';
-    var phone = contact && contact.indexOf('@') === -1 ? contact : visitorInfo.phone || '';
+    var name = (nameInput.value || visitorInfo.name || '').trim().slice(0, 80);
+    var email = (emailInput.value || visitorInfo.email || '').trim().slice(0, 120).toLowerCase();
+    var phone = (phoneInput.value || visitorInfo.phone || '').trim().slice(0, 30);
     return {
       name: name,
       email: email,
@@ -347,6 +473,9 @@ export function buildEmbeddableWidgetScript(defaults: WidgetScriptDefaults): str
       return Promise.resolve({ sessionId: sessionId, sessionToken: sessionToken });
     }
     var contact = getContactPayload();
+    if (!isValidEmail(contact.email)) {
+      return Promise.reject(new Error('Please enter a valid email address so our coordinator can follow up.'));
+    }
     return fetch(STUDIO_ORIGIN + '/api/webchat/session', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -357,10 +486,14 @@ export function buildEmbeddableWidgetScript(defaults: WidgetScriptDefaults): str
           if (!res.ok) throw new Error((data && data.error) || 'Could not start chat session.');
           sessionId = data.sessionId;
           sessionToken = data.sessionToken;
+          visitorInfo.name = contact.name;
+          visitorInfo.email = (data.conversation && data.conversation.visitorEmail) || contact.email;
+          visitorInfo.phone = contact.visitorPhone;
           if (data.conversation && Array.isArray(data.conversation.messages)) {
             renderedMessages = data.conversation.messages;
-            renderMessages();
           }
+          syncViewMode();
+          renderMessages();
           return { sessionId: sessionId, sessionToken: sessionToken };
         });
       });
@@ -403,9 +536,16 @@ export function buildEmbeddableWidgetScript(defaults: WidgetScriptDefaults): str
     isOpen = typeof next === 'boolean' ? next : !isOpen;
     if (isOpen) {
       panel.classList.add('open');
+      syncViewMode();
       renderMessages();
       startPolling();
-      setTimeout(function () { textInput.focus(); }, 60);
+      setTimeout(function () {
+        if (needsEmailGate()) {
+          emailInput.focus();
+        } else {
+          textInput.focus();
+        }
+      }, 60);
     } else {
       panel.classList.remove('open');
       stopPolling();
@@ -419,6 +559,41 @@ export function buildEmbeddableWidgetScript(defaults: WidgetScriptDefaults): str
     pendingFile = null;
     fileInput.value = '';
     attachBar.classList.remove('show');
+  });
+
+  gateForm.addEventListener('submit', function (e) {
+    e.preventDefault();
+    if (isStartingSession) return;
+    var enteredEmail = emailInput.value.trim().toLowerCase();
+    if (!isValidEmail(enteredEmail)) {
+      showGateError('Please enter a valid email address (for example, name@domain.com).');
+      emailInput.focus();
+      return;
+    }
+
+    showGateError('');
+    isStartingSession = true;
+    gateBtn.disabled = true;
+    gateBtn.textContent = 'Starting Chat...';
+
+    visitorInfo.name = nameInput.value.trim().slice(0, 80);
+    visitorInfo.email = enteredEmail;
+    visitorInfo.phone = phoneInput.value.trim().slice(0, 30);
+
+    ensureSession()
+      .then(function () {
+        syncViewMode();
+        setTimeout(function () { textInput.focus(); }, 60);
+      })
+      .catch(function (err) {
+        visitorInfo.email = '';
+        showGateError((err && err.message) || 'Could not start chat right now. Please try again.');
+      })
+      .finally(function () {
+        isStartingSession = false;
+        gateBtn.disabled = false;
+        gateBtn.textContent = 'Start Chat';
+      });
   });
 
   fileInput.addEventListener('change', function () {
@@ -449,6 +624,12 @@ export function buildEmbeddableWidgetScript(defaults: WidgetScriptDefaults): str
   form.addEventListener('submit', function (e) {
     e.preventDefault();
     if (isSending) return;
+    if (needsEmailGate()) {
+      syncViewMode();
+      showGateError('Please enter your email address first.');
+      emailInput.focus();
+      return;
+    }
     var text = textInput.value.trim();
     if (!text && !pendingFile) return;
 
@@ -514,6 +695,7 @@ export function buildEmbeddableWidgetScript(defaults: WidgetScriptDefaults): str
   function mountWidget() {
     if (!document.body) return;
     document.body.appendChild(host);
+    syncViewMode();
     renderMessages();
   }
 

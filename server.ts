@@ -1457,6 +1457,58 @@ function buildHistoryForModel(
   });
 }
 
+function normalizeEmailAddress(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const cleaned = raw.trim().toLowerCase();
+  if (!cleaned || cleaned.length > 120) return undefined;
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleaned)) return undefined;
+  return cleaned;
+}
+
+function extractEmailFromText(text?: string): string | undefined {
+  if (!text) return undefined;
+  const match = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/.exec(text);
+  if (!match) return undefined;
+  return normalizeEmailAddress(match[0]);
+}
+
+function buildReturningClientContext(currentConv: LiveConversation): string | undefined {
+  const email = normalizeEmailAddress(currentConv.visitorEmail);
+  if (!email) return undefined;
+
+  const priorChats = Object.values(store.conversations)
+    .filter(
+      (c) =>
+        c.phone !== currentConv.phone &&
+        normalizeEmailAddress(c.visitorEmail) === email
+    )
+    .sort((a, b) => (b.lastActiveAt || '').localeCompare(a.lastActiveAt || ''))
+    .slice(0, 3);
+
+  if (priorChats.length === 0) return undefined;
+
+  const lines = priorChats.map((c, idx) => {
+    const channelLabel = c.channel === 'website' ? 'Website' : 'WhatsApp';
+    const subject = c.leadProfile?.subject || 'unspecified subject';
+    const level = c.leadProfile?.academicLevel || 'unspecified level';
+    const lastSnippet = [...c.messages]
+      .reverse()
+      .find((m) => m.text?.trim())
+      ?.text?.trim()
+      .slice(0, 140);
+    const note = c.customInstructions?.trim()
+      ? ` | Coordinator note: ${c.customInstructions.trim().slice(0, 140)}`
+      : '';
+    return `${idx + 1}) [${channelLabel} · ${c.lastActiveAt.slice(0, 10)}] Subject: ${subject}, Level: ${level}${
+      lastSnippet ? ` | Last msg: "${lastSnippet}"` : ''
+    }${note}`;
+  });
+
+  return `RETURNING CLIENT HISTORY FOR ${email} (${priorChats.length} prior conversation${
+    priorChats.length > 1 ? 's' : ''
+  }):\n${lines.join('\n')}\nUse this background naturally if relevant (do not mention internal coordinator notes verbatim).`;
+}
+
 async function generateAndSendConversationAiReply(
   phone: string,
   options?: {
@@ -1480,13 +1532,20 @@ async function generateAndSendConversationAiReply(
 
   try {
     const historyForModel = buildHistoryForModel(existing, options?.latestAttachment);
+    const returningContext = buildReturningClientContext(existing);
+    const combinedInstructions = [
+      existing.customInstructions?.trim(),
+      returningContext,
+    ]
+      .filter(Boolean)
+      .join('\n\n');
 
     const aiResult = await generateAgentReply(
       store.config,
       historyForModel,
       existing.leadProfile,
       {
-        chatInstructions: existing.customInstructions,
+        chatInstructions: combinedInstructions || undefined,
         isProactiveFollowUp: options?.isProactiveFollowUp,
       }
     );
@@ -1640,6 +1699,12 @@ async function processIncomingWhatsAppMessage(params: IncomingWhatsAppParams): P
   };
 
   existing.contactName = contactName || existing.contactName;
+  if (!existing.visitorEmail && text) {
+    const detectedEmail = extractEmailFromText(text);
+    if (detectedEmail) {
+      existing.visitorEmail = detectedEmail;
+    }
+  }
   existing.lastActiveAt = new Date().toISOString();
   const userMsg: LiveConversation['messages'][number] = {
     id: messageId,
@@ -2372,6 +2437,7 @@ function toPublicWebchatConversation(conv: LiveConversation) {
   return {
     sessionId: conv.phone,
     contactName: conv.contactName,
+    visitorEmail: conv.visitorEmail,
     messages: conv.messages.map((m) => ({
       id: m.id,
       role: m.role,
@@ -2428,17 +2494,21 @@ app.post('/api/webchat/session', (req, res) => {
     visitorPhone?: unknown;
     pageUrl?: unknown;
   };
+  const visitorEmail = normalizeEmailAddress(body.email);
+  if (!visitorEmail) {
+    res.status(400).json({
+      error: 'Please enter a valid email address so our coordinator can follow up.',
+    });
+    return;
+  }
+
   const sessionId = `web-${crypto.randomBytes(8).toString('hex')}`;
   const sessionToken = crypto.randomBytes(24).toString('hex');
 
   const contactName =
     typeof body.name === 'string' && body.name.trim()
       ? body.name.trim().slice(0, 80)
-      : `Website Visitor #${sessionId.slice(-4).toUpperCase()}`;
-  const visitorEmail =
-    typeof body.email === 'string' && body.email.trim()
-      ? body.email.trim().slice(0, 120)
-      : undefined;
+      : visitorEmail.split('@')[0].slice(0, 80) || `Website Visitor #${sessionId.slice(-4).toUpperCase()}`;
   const visitorPhone =
     typeof body.visitorPhone === 'string' && body.visitorPhone.trim()
       ? body.visitorPhone.trim().slice(0, 30)
@@ -2551,8 +2621,15 @@ app.post('/api/webchat/messages', async (req, res) => {
   if (typeof body.name === 'string' && body.name.trim()) {
     conv.contactName = body.name.trim().slice(0, 80);
   }
-  if (typeof body.email === 'string' && body.email.trim()) {
-    conv.visitorEmail = body.email.trim().slice(0, 120);
+  const normalizedBodyEmail = normalizeEmailAddress(body.email);
+  if (normalizedBodyEmail && !conv.visitorEmail) {
+    conv.visitorEmail = normalizedBodyEmail;
+  }
+  if (!conv.visitorEmail && text) {
+    const detectedEmail = extractEmailFromText(text);
+    if (detectedEmail) {
+      conv.visitorEmail = detectedEmail;
+    }
   }
   if (typeof body.visitorPhone === 'string' && body.visitorPhone.trim()) {
     conv.visitorPhone = body.visitorPhone.trim().slice(0, 30);
@@ -2653,11 +2730,13 @@ app.post('/api/webchat/test-incoming', async (req, res) => {
 
   const sessionId = `web-${crypto.randomBytes(8).toString('hex')}`;
   const sessionToken = crypto.randomBytes(24).toString('hex');
+  const resolvedEmail =
+    normalizeEmailAddress(email) || extractEmailFromText(text);
   const conv: LiveConversation = {
     phone: sessionId,
     channel: 'website',
     contactName: name?.trim().slice(0, 80) || 'Website Student',
-    visitorEmail: email?.trim().slice(0, 120) || undefined,
+    visitorEmail: resolvedEmail,
     visitorPhone: visitorPhone?.trim().slice(0, 30) || undefined,
     pageUrl: sanitizeWebchatPageUrl(pageUrl) || 'https://university-tutors.com/',
     lastActiveAt: new Date().toISOString(),
@@ -2687,6 +2766,131 @@ app.post('/api/webchat/test-incoming', async (req, res) => {
 
   await generateAndSendConversationAiReply(sessionId);
   res.json({ ok: true, conversation: store.conversations[sessionId] });
+});
+
+function sanitizeCsvCell(value: unknown): string {
+  const raw = value === null || value === undefined ? '' : String(value);
+  const flattened = raw.replace(/\r\n|\r|\n/g, ' ').trim();
+  const safe = /^[=+\-@\t]/.test(flattened) ? `'${flattened}` : flattened;
+  return `"${safe.replace(/"/g, '""')}"`;
+}
+
+// Update or save client email / name metadata from inside Coordinator Studio
+app.put('/api/whatsapp/conversations/:phone/contact', (req, res) => {
+  const conv = findConversationById(req.params.phone || '');
+  if (!conv) {
+    res.status(404).json({ error: 'Conversation not found.' });
+    return;
+  }
+
+  const body = (req.body || {}) as {
+    email?: unknown;
+    contactName?: unknown;
+    visitorPhone?: unknown;
+  };
+
+  if (body.email !== undefined) {
+    const rawEmail = typeof body.email === 'string' ? body.email.trim() : '';
+    if (!rawEmail) {
+      conv.visitorEmail = undefined;
+    } else {
+      const normalized = normalizeEmailAddress(rawEmail);
+      if (!normalized) {
+        res.status(400).json({ error: 'Please enter a valid email address.' });
+        return;
+      }
+      conv.visitorEmail = normalized;
+    }
+  }
+
+  if (typeof body.contactName === 'string' && body.contactName.trim()) {
+    conv.contactName = body.contactName.trim().slice(0, 80);
+  }
+  if (typeof body.visitorPhone === 'string') {
+    conv.visitorPhone = body.visitorPhone.trim().slice(0, 30) || undefined;
+  }
+
+  store.conversations[conv.phone] = conv;
+  persistStore();
+  broadcastSnapshot();
+  res.json({ ok: true, conversation: conv });
+});
+
+// Export tracked client leads as CSV (Website, WhatsApp, or All)
+app.get('/api/clients/export.csv', (req, res) => {
+  const channelParam = typeof req.query.channel === 'string' ? req.query.channel : 'all';
+  const allConvs = Object.values(store.conversations).sort((a, b) =>
+    (b.lastActiveAt || '').localeCompare(a.lastActiveAt || '')
+  );
+
+  const filtered = allConvs.filter((c) => {
+    if (channelParam === 'website') return c.channel === 'website';
+    if (channelParam === 'whatsapp') return c.channel !== 'website';
+    return true;
+  });
+
+  // Count how many sessions share each email so coordinators can spot repeat visitors in CSV
+  const emailVisitCounts = new Map<string, number>();
+  for (const c of allConvs) {
+    const em = normalizeEmailAddress(c.visitorEmail);
+    if (em) {
+      emailVisitCounts.set(em, (emailVisitCounts.get(em) || 0) + 1);
+    }
+  }
+
+  const headers = [
+    'Channel',
+    'Session / Phone ID',
+    'Client Name',
+    'Email',
+    'WhatsApp / Phone',
+    'Chats With Same Email',
+    'Subject',
+    'Academic Level',
+    'Goal & Timeline',
+    'Language',
+    'AI Status',
+    'Custom Instructions',
+    'Message Count',
+    'Last Active (ISO)',
+    'Source Page URL',
+  ];
+
+  const rows = [headers.map(sanitizeCsvCell).join(',')];
+  for (const conv of filtered) {
+    const em = normalizeEmailAddress(conv.visitorEmail);
+    const sameEmailCount = em ? emailVisitCounts.get(em) || 1 : '';
+    const row = [
+      conv.channel === 'website' ? 'Website' : 'WhatsApp',
+      conv.phone,
+      conv.contactName,
+      conv.visitorEmail || '',
+      conv.channel === 'website' ? conv.visitorPhone || '' : `+${conv.phone}`,
+      sameEmailCount,
+      conv.leadProfile?.subject || '',
+      conv.leadProfile?.academicLevel || '',
+      conv.leadProfile?.goalTimeline || '',
+      conv.leadProfile?.language || 'English',
+      conv.aiPaused ? 'Human Takeover' : 'AI Auto-Reply',
+      conv.customInstructions || '',
+      conv.messages.length,
+      conv.lastActiveAt,
+      conv.pageUrl || '',
+    ];
+    rows.push(row.map(sanitizeCsvCell).join(','));
+  }
+
+  const fileName =
+    channelParam === 'website'
+      ? 'university-tutors-website-clients.csv'
+      : channelParam === 'whatsapp'
+      ? 'university-tutors-whatsapp-clients.csv'
+      : 'university-tutors-all-clients.csv';
+
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.send('\uFEFF' + rows.join('\r\n'));
 });
 
 // Toggle escalation ticket status

@@ -380,6 +380,21 @@ export default function App() {
     }
   };
 
+  const handleSaveClientContact = async (phoneOrSessionId: string, email: string) => {
+    const res = await fetch(
+      `/api/whatsapp/conversations/${encodeURIComponent(phoneOrSessionId)}/contact`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email }),
+      }
+    );
+    const payload = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(payload?.error || 'Failed to save client email.');
+    }
+  };
+
   const handleSavePhoneNumberId = async (
     phoneNumberId: string,
     graphApiVersion?: string
@@ -732,11 +747,17 @@ export default function App() {
         {activeTab === 'inbox' && (
           <LiveInboxView
             conversations={whatsappConversations}
+            allConversations={liveConversations}
             focusedPhone={focusedPhone}
             onSendManualReply={handleSendManualReply}
             onToggleAiPause={handleToggleAiPause}
             onSaveChatInstructions={handleSaveChatInstructions}
             onTriggerAiFollowUp={handleTriggerAiFollowUp}
+            onSaveClientContact={handleSaveClientContact}
+            onOpenConversation={(phone, channel) => {
+              setFocusedPhone(phone);
+              setActiveTab(channel === 'website' ? 'webchat' : 'inbox');
+            }}
             onTriggerTestIncoming={handleTriggerTestIncoming}
             onNavigateSetup={() => selectTab('setup')}
             onMobileThreadOpenChange={setMobileThreadOpen}
@@ -746,6 +767,7 @@ export default function App() {
         {activeTab === 'webchat' && (
           <WebsiteChatsView
             conversations={websiteConversations}
+            allConversations={liveConversations}
             focusedSessionId={focusedPhone}
             allowedOrigins={waStatus?.allowedWidgetOrigins}
             businessName={config.businessName}
@@ -754,6 +776,11 @@ export default function App() {
             onToggleAiPause={handleToggleAiPause}
             onSaveChatInstructions={handleSaveChatInstructions}
             onTriggerAiFollowUp={handleTriggerAiFollowUp}
+            onSaveClientContact={handleSaveClientContact}
+            onOpenConversation={(phone, channel) => {
+              setFocusedPhone(phone);
+              setActiveTab(channel === 'website' ? 'webchat' : 'inbox');
+            }}
             onTriggerTestWebsiteMessage={handleTriggerTestWebsiteMessage}
             onNavigateSetup={() => selectTab('setup')}
             onMobileThreadOpenChange={setMobileThreadOpen}
