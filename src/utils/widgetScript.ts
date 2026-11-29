@@ -45,9 +45,190 @@ export function buildEmbeddableWidgetScript(defaults: WidgetScriptDefaults): str
   var BRAND_NAME = (scriptEl && scriptEl.getAttribute('data-brand')) || DEFAULTS.brandName || 'University-Tutors';
   var AGENT_NAME = (scriptEl && scriptEl.getAttribute('data-agent')) || DEFAULTS.agentName || 'Sara';
 
-  var EMAIL_REGEX = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]{2,}$/;
+  var DISPOSABLE_DOMAINS = [
+    'mailinator.com', 'mailinator.net', 'mailinator.org',
+    'tempmail.com', 'temp-mail.org', 'temp-mail.io', 'tempail.com', 'tempmailo.com',
+    '10minutemail.com', '10minutemail.net', '10minmail.com',
+    'guerrillamail.com', 'guerrillamail.net', 'guerrillamail.org', 'guerrillamail.biz', 'guerrillamailblock.com',
+    'sharklasers.com', 'grr.la', 'pokemail.net', 'spam4.me',
+    'yopmail.com', 'yopmail.fr', 'yopmail.net', 'cool.fr.nf', 'jetable.fr.nf', 'courriel.fr.nf',
+    'trashmail.com', 'trashmail.net', 'trashmail.org', 'trashmail.me',
+    'throwawaymail.com', 'getnada.com', 'nada.email', 'maildrop.cc',
+    'dispostable.com', 'fakeinbox.com', 'mintemail.com', 'mohmal.com',
+    'emailondeck.com', 'burnermail.io', 'inboxkitten.com', 'harakirimail.com',
+    'mailnesia.com', 'mytemp.email', 'tmpmail.org', 'tmpmail.net',
+    'crazymailing.com', 'discard.email', 'spamgourmet.com', 'anonbox.net',
+    'incognitomail.org', 'mailexpire.com', 'mailcatch.com', 'moakt.com',
+    'fakemailgenerator.com', 'armyspy.com', 'cuvox.de', 'dayrep.com',
+    'einrot.com', 'fleckens.hu', 'gustr.com', 'jourrapide.com', 'rhyta.com',
+    'superrito.com', 'teleworm.us', 'dropmail.me', 'mail-temporaire.fr',
+    'tempinbox.com', '33mail.com', 'spambox.us', 'binkmail.com', 'bobmail.info',
+    'chammy.info', 'devnullmail.com', 'letthemeatspam.com', 'lookugly.com',
+    'meltmail.com', 'safetymail.info', 'sendspamhere.com', 'sogetthis.com',
+    'soodonims.com', 'thisisnotmyrealemail.com', 'tradermail.info',
+    'wegwerfmail.de', 'wegwerfmail.net', 'wegwerfmail.org'
+  ];
+
+  var PLACEHOLDER_DOMAINS = {
+    'example.com': 1, 'example.org': 1, 'example.net': 1, 'example.edu': 1,
+    'test.com': 1, 'test.org': 1, 'test.net': 1,
+    'fake.com': 1, 'fake.org': 1, 'fakeemail.com': 1,
+    'asdf.com': 1, 'qwerty.com': 1, 'abc.com': 1, '123.com': 1,
+    'aaa.com': 1, 'zzz.com': 1, 'none.com': 1, 'null.com': 1,
+    'noemail.com': 1, 'nomail.com': 1, 'invalid.com': 1,
+    'sample.com': 1, 'demo.com': 1, 'localhost': 1, 'localhost.localdomain': 1
+  };
+
+  var RESERVED_TLDS = {
+    'test': 1, 'invalid': 1, 'local': 1, 'localhost': 1,
+    'example': 1, 'arpa': 1, 'lan': 1, 'home': 1
+  };
+
+  var FAKE_LOCALS = {
+    'test': 1, 'testing': 1, 'fake': 1, 'asdf': 1, 'fdsa': 1,
+    'qwerty': 1, 'zxcv': 1, 'noemail': 1, 'no-email': 1, 'none': 1,
+    'null': 1, 'nil': 1, 'na': 1, 'noreply': 1, 'no-reply': 1,
+    'dummy': 1, 'sample': 1, 'demo': 1, 'aaa': 1, 'aaaa': 1,
+    'abc': 1, 'abcd': 1, '123': 1, '1234': 1, '12345': 1, '123456': 1,
+    'xxx': 1, 'xyz': 1, 'foo': 1, 'bar': 1, 'foobar': 1,
+    'spam': 1, 'trash': 1, 'junk': 1
+  };
+
+  var CONSUMER_WEBMAIL = {
+    'gmail.com': 1, 'yahoo.com': 1, 'hotmail.com': 1, 'outlook.com': 1,
+    'live.com': 1, 'icloud.com': 1, 'aol.com': 1, 'proton.me': 1, 'protonmail.com': 1
+  };
+
+  var TYPO_DOMAINS = {
+    'gmial.com': 'gmail.com', 'gmai.com': 'gmail.com', 'gmal.com': 'gmail.com',
+    'gmaill.com': 'gmail.com', 'gmali.com': 'gmail.com', 'gamil.com': 'gmail.com',
+    'gnail.com': 'gmail.com', 'gmeil.com': 'gmail.com', 'gimail.com': 'gmail.com',
+    'gmail.con': 'gmail.com', 'gmail.co': 'gmail.com', 'gmail.cm': 'gmail.com',
+    'gmail.om': 'gmail.com', 'gmail.cim': 'gmail.com', 'gmail.vom': 'gmail.com',
+    'gmail.xom': 'gmail.com', 'gmail.ocm': 'gmail.com',
+    'yaho.com': 'yahoo.com', 'yahooo.com': 'yahoo.com', 'yhoo.com': 'yahoo.com',
+    'yaoo.com': 'yahoo.com', 'yahho.com': 'yahoo.com', 'yahool.com': 'yahoo.com',
+    'yhaoo.com': 'yahoo.com', 'yahoo.con': 'yahoo.com', 'yahoo.cm': 'yahoo.com', 'yahoo.om': 'yahoo.com',
+    'hotmal.com': 'hotmail.com', 'hotmai.com': 'hotmail.com', 'hotmial.com': 'hotmail.com',
+    'hotamil.com': 'hotmail.com', 'hotmaill.com': 'hotmail.com', 'homail.com': 'hotmail.com',
+    'htmail.com': 'hotmail.com', 'hotmail.con': 'hotmail.com', 'hotmail.cm': 'hotmail.com', 'hotmail.om': 'hotmail.com',
+    'outlok.com': 'outlook.com', 'outloo.com': 'outlook.com', 'outloook.com': 'outlook.com',
+    'outllok.com': 'outlook.com', 'otlook.com': 'outlook.com', 'oulook.com': 'outlook.com',
+    'outlook.con': 'outlook.com', 'outlook.cm': 'outlook.com', 'outlook.om': 'outlook.com',
+    'iclod.com': 'icloud.com', 'icoud.com': 'icloud.com', 'icluod.com': 'icloud.com',
+    'icloud.con': 'icloud.com', 'icloud.cm': 'icloud.com',
+    'protonmal.com': 'protonmail.com', 'protonmai.com': 'protonmail.com', 'protonmail.con': 'protonmail.com',
+    'live.con': 'live.com', 'live.cm': 'live.com',
+    'aol.con': 'aol.com', 'aol.cm': 'aol.com'
+  };
+
+  function isDisposableDomain(domain) {
+    for (var i = 0; i < DISPOSABLE_DOMAINS.length; i++) {
+      var d = DISPOSABLE_DOMAINS[i];
+      if (domain === d || domain.slice(-(d.length + 1)) === '.' + d) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function getTypoSuggestion(local, domain) {
+    if (TYPO_DOMAINS[domain]) {
+      return local + '@' + TYPO_DOMAINS[domain];
+    }
+    var badSuffixes = ['.con', '.cim', '.vom', '.xom', '.ocm'];
+    for (var i = 0; i < badSuffixes.length; i++) {
+      var suf = badSuffixes[i];
+      if (domain.length > suf.length + 1 && domain.slice(-suf.length) === suf) {
+        return local + '@' + domain.slice(0, -suf.length) + '.com';
+      }
+    }
+    return null;
+  }
+
+  function validateEmailLocally(raw) {
+    if (typeof raw !== 'string' || !raw.trim()) {
+      return { ok: false, error: 'Please enter your email address so our coordinator can follow up.' };
+    }
+    var email = raw.trim().toLowerCase();
+    if (email.length > 254) {
+      return { ok: false, error: 'Please enter a valid email address (for example, name@domain.com).' };
+    }
+    var atIdx = email.indexOf('@');
+    if (atIdx <= 0 || atIdx !== email.lastIndexOf('@')) {
+      return { ok: false, error: 'Please enter a valid email address (for example, name@domain.com).' };
+    }
+    var local = email.slice(0, atIdx);
+    var domain = email.slice(atIdx + 1);
+    if (
+      local.length > 64 ||
+      local.charAt(0) === '.' ||
+      local.charAt(local.length - 1) === '.' ||
+      local.indexOf('..') !== -1 ||
+      !/^[a-z0-9.!#$%&'*+\\/=?^_\`{|}~-]+$/.test(local)
+    ) {
+      return { ok: false, error: 'Please enter a valid email address (for example, name@domain.com).' };
+    }
+    if (
+      !domain ||
+      domain.length > 253 ||
+      domain.indexOf('.') === -1 ||
+      domain.indexOf('..') !== -1 ||
+      domain.charAt(0) === '.' ||
+      domain.charAt(domain.length - 1) === '.'
+    ) {
+      return { ok: false, error: 'Please enter a valid email address (for example, name@domain.com).' };
+    }
+    var labels = domain.split('.');
+    var tld = labels[labels.length - 1];
+    for (var i = 0; i < labels.length; i++) {
+      var lbl = labels[i];
+      if (
+        !lbl ||
+        lbl.length > 63 ||
+        !/^[a-z0-9-]+$/.test(lbl) ||
+        lbl.charAt(0) === '-' ||
+        lbl.charAt(lbl.length - 1) === '-'
+      ) {
+        return { ok: false, error: 'Please enter a valid email address (for example, name@domain.com).' };
+      }
+    }
+    if (!/^[a-z]{2,24}$/.test(tld) && !/^xn--[a-z0-9]{2,59}$/.test(tld)) {
+      return { ok: false, error: 'Please enter a valid email address (for example, name@domain.com).' };
+    }
+
+    if (RESERVED_TLDS[tld] || PLACEHOLDER_DOMAINS[domain]) {
+      return { ok: false, error: 'Please use a real personal or university email address (not a placeholder).' };
+    }
+
+    var primaryLabel = labels[0];
+    var sameFakeLocal = { test: 1, fake: 1, asdf: 1, demo: 1, admin: 1, user: 1, abc: 1, xyz: 1, '123': 1, sample: 1, example: 1 };
+    if (
+      (local === primaryLabel && sameFakeLocal[local]) ||
+      (FAKE_LOCALS[local] && CONSUMER_WEBMAIL[domain]) ||
+      /^(.)\\1{2,}$/.test(primaryLabel)
+    ) {
+      return { ok: false, error: 'Please use your real email address so our coordinator can send your quote.' };
+    }
+
+    if (isDisposableDomain(domain)) {
+      return { ok: false, error: 'Temporary or disposable email addresses are not supported. Please use a permanent email.' };
+    }
+
+    var suggestion = getTypoSuggestion(local, domain);
+    if (suggestion) {
+      return {
+        ok: false,
+        suggestion: suggestion,
+        error: 'Did you mean ' + suggestion + '? Please check your email spelling.'
+      };
+    }
+
+    return { ok: true, email: email };
+  }
+
   function isValidEmail(val) {
-    return typeof val === 'string' && EMAIL_REGEX.test(val.trim());
+    return validateEmailLocally(val).ok;
   }
 
   // In-memory session state (no tokens stored in localStorage/sessionStorage)
@@ -60,6 +241,8 @@ export function buildEmbeddableWidgetScript(defaults: WidgetScriptDefaults): str
   var renderedMessages = [];
   var pendingFile = null;
   var visitorInfo = { name: '', email: '', phone: '' };
+  var prefilledDraftEmail = '';
+  var prefillValidationError = null;
   var hasPrefilledValidEmail = false;
 
   try {
@@ -67,10 +250,15 @@ export function buildEmbeddableWidgetScript(defaults: WidgetScriptDefaults): str
     if (prefill && typeof prefill === 'object') {
       if (typeof prefill.name === 'string') visitorInfo.name = prefill.name.trim().slice(0, 80);
       if (typeof prefill.email === 'string') {
-        var trimmedEmail = prefill.email.trim().slice(0, 120).toLowerCase();
-        if (isValidEmail(trimmedEmail)) {
-          visitorInfo.email = trimmedEmail;
+        var trimmedEmail = prefill.email.trim().slice(0, 254).toLowerCase();
+        var prefillCheck = validateEmailLocally(trimmedEmail);
+        if (prefillCheck.ok) {
+          visitorInfo.email = prefillCheck.email;
+          prefilledDraftEmail = prefillCheck.email;
           hasPrefilledValidEmail = true;
+        } else if (trimmedEmail) {
+          prefilledDraftEmail = trimmedEmail;
+          prefillValidationError = prefillCheck;
         }
       }
       if (typeof prefill.phone === 'string') visitorInfo.phone = prefill.phone.trim().slice(0, 30);
@@ -113,8 +301,10 @@ export function buildEmbeddableWidgetScript(defaults: WidgetScriptDefaults): str
     '.ut-label { font-size: 11px; font-weight: 600; color: #334155; }',
     '.ut-gate input { width: 100%; min-width: 0; font-size: 16px; padding: 9px 11px; border: 1px solid #CBD5E1; border-radius: 10px; background: #FFFFFF; color: #0F172A; outline: none; }',
     '.ut-gate input:focus { border-color: #075E54; }',
-    '.ut-gate-error { display: none; font-size: 12px; color: #B91C1C; background: #FEF2F2; border: 1px solid #FECACA; border-radius: 8px; padding: 8px 10px; }',
-    '.ut-gate-error.show { display: block; }',
+    '.ut-gate-error { display: none; font-size: 12px; color: #B91C1C; background: #FEF2F2; border: 1px solid #FECACA; border-radius: 8px; padding: 8px 10px; line-height: 1.45; }',
+    '.ut-gate-error.show { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }',
+    '.ut-gate-fix-btn { background: #FFFFFF; color: #075E54; border: 1px solid #075E54; border-radius: 6px; padding: 4px 10px; font-size: 11px; font-weight: 600; cursor: pointer; }',
+    '.ut-gate-fix-btn:hover { background: #ECFDF5; }',
     '.ut-gate-btn { width: 100%; min-height: 44px; border: none; border-radius: 10px; background: #075E54; color: #FFFFFF; font-size: 14px; font-weight: 600; cursor: pointer; }',
     '.ut-gate-btn:hover { background: #064E46; }',
     '.ut-gate-btn:disabled { opacity: 0.55; cursor: not-allowed; }',
@@ -230,7 +420,7 @@ export function buildEmbeddableWidgetScript(defaults: WidgetScriptDefaults): str
   emailInput.type = 'email';
   emailInput.required = true;
   emailInput.placeholder = 'you@university.edu';
-  emailInput.value = visitorInfo.email;
+  emailInput.value = visitorInfo.email || prefilledDraftEmail;
   emailField.appendChild(emailLabel);
   emailField.appendChild(emailInput);
 
@@ -356,13 +546,31 @@ export function buildEmbeddableWidgetScript(defaults: WidgetScriptDefaults): str
     }
   }
 
-  function showGateError(msg) {
+  function showGateError(msg, suggestion) {
+    while (gateErrorEl.firstChild) {
+      gateErrorEl.removeChild(gateErrorEl.firstChild);
+    }
     if (!msg) {
       gateErrorEl.classList.remove('show');
-      gateErrorEl.textContent = '';
       return;
     }
-    gateErrorEl.textContent = msg;
+    var msgSpan = document.createElement('span');
+    msgSpan.textContent = msg;
+    gateErrorEl.appendChild(msgSpan);
+
+    if (typeof suggestion === 'string' && suggestion) {
+      var fixBtn = document.createElement('button');
+      fixBtn.type = 'button';
+      fixBtn.className = 'ut-gate-fix-btn';
+      fixBtn.textContent = 'Use ' + suggestion;
+      fixBtn.addEventListener('click', function () {
+        emailInput.value = suggestion;
+        showGateError('');
+        gateBtn.focus();
+      });
+      gateErrorEl.appendChild(fixBtn);
+    }
+
     gateErrorEl.classList.add('show');
   }
 
@@ -473,7 +681,7 @@ export function buildEmbeddableWidgetScript(defaults: WidgetScriptDefaults): str
 
   function getContactPayload() {
     var name = (nameInput.value || visitorInfo.name || '').trim().slice(0, 80);
-    var email = (emailInput.value || visitorInfo.email || '').trim().slice(0, 120).toLowerCase();
+    var email = (emailInput.value || visitorInfo.email || '').trim().slice(0, 254).toLowerCase();
     var phone = (phoneInput.value || visitorInfo.phone || '').trim().slice(0, 30);
     return {
       name: name,
@@ -488,9 +696,13 @@ export function buildEmbeddableWidgetScript(defaults: WidgetScriptDefaults): str
       return Promise.resolve({ sessionId: sessionId, sessionToken: sessionToken });
     }
     var contact = getContactPayload();
-    if (!isValidEmail(contact.email)) {
-      return Promise.reject(new Error('Please enter a valid email address so our coordinator can follow up.'));
+    var emailCheck = validateEmailLocally(contact.email);
+    if (!emailCheck.ok) {
+      var localErr = new Error(emailCheck.error || 'Please enter a valid email address so our coordinator can follow up.');
+      localErr.suggestion = emailCheck.suggestion || null;
+      return Promise.reject(localErr);
     }
+    contact.email = emailCheck.email;
     return fetch(STUDIO_ORIGIN + '/api/webchat/session', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -498,7 +710,11 @@ export function buildEmbeddableWidgetScript(defaults: WidgetScriptDefaults): str
     })
       .then(function (res) {
         return res.json().then(function (data) {
-          if (!res.ok) throw new Error((data && data.error) || 'Could not start chat session.');
+          if (!res.ok) {
+            var apiErr = new Error((data && data.error) || 'Could not start chat session.');
+            apiErr.suggestion = (data && data.suggestion) || null;
+            throw apiErr;
+          }
           sessionId = data.sessionId;
           sessionToken = data.sessionToken;
           visitorInfo.name = contact.name;
@@ -554,6 +770,9 @@ export function buildEmbeddableWidgetScript(defaults: WidgetScriptDefaults): str
       syncViewMode();
       renderMessages();
       startPolling();
+      if (needsEmailGate() && prefillValidationError && !gateErrorEl.classList.contains('show')) {
+        showGateError(prefillValidationError.error, prefillValidationError.suggestion);
+      }
       setTimeout(function () {
         if (needsEmailGate()) {
           emailInput.focus();
@@ -576,12 +795,39 @@ export function buildEmbeddableWidgetScript(defaults: WidgetScriptDefaults): str
     attachBar.classList.remove('show');
   });
 
+  emailInput.addEventListener('blur', function () {
+    var normalized = emailInput.value.trim().toLowerCase();
+    emailInput.value = normalized;
+    if (!normalized) {
+      showGateError('');
+      return;
+    }
+    var check = validateEmailLocally(normalized);
+    if (!check.ok) {
+      showGateError(check.error, check.suggestion);
+    } else {
+      showGateError('');
+    }
+  });
+
+  emailInput.addEventListener('input', function () {
+    var normalized = emailInput.value.trim().toLowerCase();
+    if (!normalized || validateEmailLocally(normalized).ok) {
+      showGateError('');
+    }
+  });
+
   gateForm.addEventListener('submit', function (e) {
     e.preventDefault();
     if (isStartingSession) return;
-    var enteredEmail = emailInput.value.trim().toLowerCase();
-    if (!isValidEmail(enteredEmail)) {
-      showGateError('Please enter a valid email address (for example, name@domain.com).');
+    var normalized = emailInput.value.trim().toLowerCase();
+    emailInput.value = normalized;
+    var emailCheck = validateEmailLocally(normalized);
+    if (!emailCheck.ok) {
+      showGateError(
+        emailCheck.error || 'Please enter a valid email address (for example, name@domain.com).',
+        emailCheck.suggestion
+      );
       emailInput.focus();
       return;
     }
@@ -589,20 +835,26 @@ export function buildEmbeddableWidgetScript(defaults: WidgetScriptDefaults): str
     showGateError('');
     isStartingSession = true;
     gateBtn.disabled = true;
-    gateBtn.textContent = 'Starting Chat...';
+    gateBtn.textContent = 'Verifying Email...';
 
     visitorInfo.name = nameInput.value.trim().slice(0, 80);
-    visitorInfo.email = enteredEmail;
+    visitorInfo.email = emailCheck.email;
     visitorInfo.phone = phoneInput.value.trim().slice(0, 30);
 
     ensureSession()
       .then(function () {
+        prefillValidationError = null;
         syncViewMode();
         setTimeout(function () { textInput.focus(); }, 60);
       })
       .catch(function (err) {
         visitorInfo.email = '';
-        showGateError((err && err.message) || 'Could not start chat right now. Please try again.');
+        hasPrefilledValidEmail = false;
+        showGateError(
+          (err && err.message) || 'Could not start chat right now. Please try again.',
+          err && err.suggestion
+        );
+        emailInput.focus();
       })
       .finally(function () {
         isStartingSession = false;
@@ -659,6 +911,8 @@ export function buildEmbeddableWidgetScript(defaults: WidgetScriptDefaults): str
     attachBar.classList.remove('show');
 
     // Optimistic message bubble
+    var hadSessionBeforeSend = Boolean(sessionId && sessionToken);
+    var prevMessagesCount = renderedMessages.length;
     renderedMessages = renderedMessages.concat([
       {
         id: 'local-' + Date.now(),
@@ -698,6 +952,19 @@ export function buildEmbeddableWidgetScript(defaults: WidgetScriptDefaults): str
         });
       })
       .catch(function (err) {
+        if (!hadSessionBeforeSend && !sessionId) {
+          renderedMessages = renderedMessages.slice(0, prevMessagesCount);
+          if (text && !textInput.value) textInput.value = text;
+          visitorInfo.email = '';
+          hasPrefilledValidEmail = false;
+          syncViewMode();
+          showGateError(
+            (err && err.message) || 'Please enter a valid, active email address.',
+            err && err.suggestion
+          );
+          emailInput.focus();
+          return;
+        }
         showError((err && err.message) || 'Could not reach support right now.');
       })
       .finally(function () {

@@ -18,6 +18,10 @@ import {
   findBestMatchingFaq,
 } from './src/utils/promptBuilder.ts';
 import { buildEmbeddableWidgetScript } from './src/utils/widgetScript.ts';
+import {
+  normalizeBasicEmail,
+  validateVisitorEmail,
+} from './src/utils/emailValidator.ts';
 import type {
   AdminNotificationSettings,
   ChatApiRequest,
@@ -1805,11 +1809,7 @@ function buildHistoryForModel(
 }
 
 function normalizeEmailAddress(raw: unknown): string | undefined {
-  if (typeof raw !== 'string') return undefined;
-  const cleaned = raw.trim().toLowerCase();
-  if (!cleaned || cleaned.length > 120) return undefined;
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleaned)) return undefined;
-  return cleaned;
+  return normalizeBasicEmail(raw);
 }
 
 function extractEmailFromText(text?: string): string | undefined {
@@ -2856,11 +2856,37 @@ const webchatRateBuckets = new Map<string, number[]>();
 const WEBCHAT_RATE_WINDOW_MS = 60_000;
 const WEBCHAT_RATE_MAX = 40;
 
+const webchatSessionRateBuckets = new Map<string, number[]>();
+const WEBCHAT_SESSION_RATE_WINDOW_MS = 60_000;
+const WEBCHAT_SESSION_RATE_MAX = 15;
+
+function getClientIp(req: Request): string {
+  return (req.header('x-forwarded-for') || req.socket.remoteAddress || 'unknown')
+    .split(',')[0]
+    .trim();
+}
+
+function checkWebchatSessionRateLimit(req: Request): boolean {
+  const ip = getClientIp(req);
+  const now = Date.now();
+  const recent = (webchatSessionRateBuckets.get(ip) || []).filter(
+    (ts) => now - ts < WEBCHAT_SESSION_RATE_WINDOW_MS
+  );
+  if (recent.length >= WEBCHAT_SESSION_RATE_MAX) {
+    webchatSessionRateBuckets.set(ip, recent);
+    return false;
+  }
+  recent.push(now);
+  webchatSessionRateBuckets.set(ip, recent);
+  if (webchatSessionRateBuckets.size > 1000) {
+    const firstKey = webchatSessionRateBuckets.keys().next().value;
+    if (firstKey) webchatSessionRateBuckets.delete(firstKey);
+  }
+  return true;
+}
+
 function checkWebchatRateLimit(req: Request): boolean {
-  const ip =
-    (req.header('x-forwarded-for') || req.socket.remoteAddress || 'unknown')
-      .split(',')[0]
-      .trim();
+  const ip = getClientIp(req);
   const now = Date.now();
   const recent = (webchatRateBuckets.get(ip) || []).filter(
     (ts) => now - ts < WEBCHAT_RATE_WINDOW_MS
@@ -2966,9 +2992,9 @@ app.options('/api/webchat/*', (req, res) => {
 });
 
 // Create a new authenticated website visitor chat session
-app.post('/api/webchat/session', (req, res) => {
+app.post('/api/webchat/session', async (req, res) => {
   if (!applyWebchatCors(req, res)) return;
-  if (!checkWebchatRateLimit(req)) {
+  if (!checkWebchatRateLimit(req) || !checkWebchatSessionRateLimit(req)) {
     res.status(429).json({ error: 'Too many requests. Please wait a moment.' });
     return;
   }
@@ -2979,13 +3005,15 @@ app.post('/api/webchat/session', (req, res) => {
     visitorPhone?: unknown;
     pageUrl?: unknown;
   };
-  const visitorEmail = normalizeEmailAddress(body.email);
-  if (!visitorEmail) {
+  const emailCheck = await validateVisitorEmail(body.email);
+  if (!emailCheck.ok || !emailCheck.email) {
     res.status(400).json({
-      error: 'Please enter a valid email address so our coordinator can follow up.',
+      error: emailCheck.error || 'Please enter a valid, active email address.',
+      ...(emailCheck.suggestion ? { suggestion: emailCheck.suggestion } : {}),
     });
     return;
   }
+  const visitorEmail = emailCheck.email;
 
   const sessionId = `web-${crypto.randomBytes(8).toString('hex')}`;
   const sessionToken = crypto.randomBytes(24).toString('hex');
@@ -3106,9 +3134,9 @@ app.post('/api/webchat/messages', async (req, res) => {
   if (typeof body.name === 'string' && body.name.trim()) {
     conv.contactName = body.name.trim().slice(0, 80);
   }
-  const normalizedBodyEmail = normalizeEmailAddress(body.email);
-  if (normalizedBodyEmail && !conv.visitorEmail) {
-    conv.visitorEmail = normalizedBodyEmail;
+  const emailBodyCheck = await validateVisitorEmail(body.email, { skipNetwork: true });
+  if (emailBodyCheck.ok && emailBodyCheck.email && !conv.visitorEmail) {
+    conv.visitorEmail = emailBodyCheck.email;
   }
   if (!conv.visitorEmail && text) {
     const detectedEmail = extractEmailFromText(text);
