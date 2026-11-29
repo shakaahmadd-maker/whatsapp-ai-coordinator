@@ -1,6 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Bell, BellOff, MessageSquare, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  Bell,
+  BellOff,
+  BookOpen,
+  FlaskConical,
+  Globe,
+  Menu,
+  MessageSquare,
+  Plus,
+  Settings,
+  X,
+} from 'lucide-react';
 import { LiveInboxView } from './components/LiveInboxView';
+import {
+  WebsiteChatsView,
+  type TestWebsiteMessagePayload,
+} from './components/WebsiteChatsView';
 import { SimulatorView } from './components/SimulatorView';
 import { KnowledgeBaseView } from './components/KnowledgeBaseView';
 import { EscalationsView } from './components/EscalationsView';
@@ -22,12 +38,20 @@ import type {
   WhatsAppConnectionStatus,
 } from './types/agent';
 
-type WorkspaceTab = 'inbox' | 'simulator' | 'knowledge' | 'escalations' | 'setup';
+type WorkspaceTab =
+  | 'inbox'
+  | 'webchat'
+  | 'simulator'
+  | 'knowledge'
+  | 'escalations'
+  | 'setup';
 
 interface IncomingPopupAlert {
   id: string;
   phone: string;
+  channel: 'whatsapp' | 'website';
   contactName: string;
+  subtitle: string;
   text: string;
   timestamp: string;
 }
@@ -82,6 +106,8 @@ export default function App() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const [focusedPhone, setFocusedPhone] = useState<string | null>(null);
+  const [mobileThreadOpen, setMobileThreadOpen] = useState(false);
+  const [moreSheetOpen, setMoreSheetOpen] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_SOUND_KEY);
@@ -134,7 +160,7 @@ export default function App() {
 
   const handleOpenAlertThread = (alert: IncomingPopupAlert) => {
     setFocusedPhone(alert.phone);
-    setActiveTab('inbox');
+    setActiveTab(alert.channel === 'website' ? 'webchat' : 'inbox');
     dismissIncomingAlert(alert.id);
   };
 
@@ -143,6 +169,8 @@ export default function App() {
       const newlyArrived: IncomingPopupAlert[] = [];
 
       for (const conv of conversations) {
+        const channel: 'whatsapp' | 'website' =
+          conv.channel === 'website' ? 'website' : 'whatsapp';
         for (const msg of conv.messages || []) {
           if (msg.role !== 'user') continue;
           if (!seenUserMessageIdsRef.current.has(msg.id)) {
@@ -151,7 +179,12 @@ export default function App() {
               newlyArrived.push({
                 id: msg.id,
                 phone: conv.phone,
+                channel,
                 contactName: conv.contactName || conv.phone,
+                subtitle:
+                  channel === 'website'
+                    ? conv.visitorEmail || 'university-tutors.com'
+                    : `+${conv.phone.replace(/^\+/, '')}`,
                 text:
                   msg.text ||
                   (msg.attachmentName
@@ -416,6 +449,31 @@ export default function App() {
     }
   };
 
+  const handleTriggerTestWebsiteMessage = async (
+    payload: TestWebsiteMessagePayload
+  ): Promise<string | null> => {
+    const res = await fetch('/api/webchat/test-incoming', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: payload.visitorName,
+        email: payload.visitorEmail,
+        visitorPhone: payload.visitorPhone,
+        pageUrl: payload.pageUrl,
+        text: payload.text,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data?.error || 'Website chat test failed.');
+    }
+    return typeof data?.conversation?.phone === 'string'
+      ? data.conversation.phone
+      : typeof data?.sessionId === 'string'
+      ? data.sessionId
+      : null;
+  };
+
   const handleSendMessage = async (text: string, attachment?: ChatAttachment) => {
     setErrorMessage(null);
     const userMsg: ChatMessage = {
@@ -512,19 +570,33 @@ export default function App() {
     }
   };
 
+  const whatsappConversations = liveConversations.filter((c) => c.channel !== 'website');
+  const websiteConversations = liveConversations.filter((c) => c.channel === 'website');
   const allTickets = [...serverTickets, ...simTickets];
   const pendingCount = allTickets.filter((t) => t.status === 'Pending').length;
+
+  const isInMobileChatThread =
+    mobileThreadOpen && (activeTab === 'inbox' || activeTab === 'webchat');
+  const isMoreTabActive = activeTab === 'simulator' || activeTab === 'setup';
+
+  const selectTab = (tab: WorkspaceTab) => {
+    setActiveTab(tab);
+    setMoreSheetOpen(false);
+    if (tab !== 'inbox' && tab !== 'webchat') {
+      setMobileThreadOpen(false);
+    }
+  };
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F8FAFC] text-[#0F172A]">
       {/* Top Bar Contract: 3 zones separated by gap-8 */}
-      <header className="bg-white border-b border-slate-200 sticky top-0 z-30">
-        <div className="max-w-[1320px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-8">
+      <header className="bg-white/95 backdrop-blur-md border-b border-slate-200 sticky top-0 z-30">
+        <div className="max-w-[1320px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4 md:gap-8">
           <a
             href="#inbox"
             onClick={(e) => {
               e.preventDefault();
-              setActiveTab('inbox');
+              selectTab('inbox');
             }}
             className="text-base font-display font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
           >
@@ -541,9 +613,22 @@ export default function App() {
                   : 'border-transparent hover:text-slate-900'
               }`}
             >
-              {liveConversations.length > 0
-                ? `Live Inbox (${liveConversations.length})`
+              {whatsappConversations.length > 0
+                ? `Live Inbox (${whatsappConversations.length})`
                 : 'Live Inbox'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('webchat')}
+              className={`py-1 transition-colors whitespace-nowrap shrink-0 border-b-2 tabular-nums ${
+                activeTab === 'webchat'
+                  ? 'text-slate-900 border-[#075E54]'
+                  : 'border-transparent hover:text-slate-900'
+              }`}
+            >
+              {websiteConversations.length > 0
+                ? `Website Chats (${websiteConversations.length})`
+                : 'Website Chats'}
             </button>
             <button
               type="button"
@@ -591,92 +676,87 @@ export default function App() {
             </button>
           </nav>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
             <button
               type="button"
               onClick={handleToggleSound}
               title={soundEnabled ? 'Mute incoming message sound' : 'Unmute incoming message sound'}
               aria-label={soundEnabled ? 'Mute incoming message sound' : 'Unmute incoming message sound'}
-              className={`px-2.5 py-2 text-xs font-medium rounded-lg border transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+              className={`min-h-[44px] min-w-[44px] md:min-h-0 md:min-w-0 px-2.5 py-2 text-xs font-medium rounded-xl md:rounded-lg border transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 ${
                 soundEnabled
                   ? 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
                   : 'bg-slate-100 text-slate-400 border-slate-200 hover:text-slate-600'
               }`}
             >
               {soundEnabled ? (
-                <Bell className="w-3.5 h-3.5 text-[#075E54]" />
+                <Bell className="w-4 h-4 md:w-3.5 md:h-3.5 text-[#075E54]" />
               ) : (
-                <BellOff className="w-3.5 h-3.5" />
+                <BellOff className="w-4 h-4 md:w-3.5 md:h-3.5" />
               )}
               <span className="hidden sm:inline">{soundEnabled ? 'Sound On' : 'Muted'}</span>
             </button>
             <button
               type="button"
               onClick={handleResetChat}
-              className="px-4 py-2 text-xs font-medium text-white bg-[#075E54] hover:bg-[#064E46] rounded-lg transition-colors whitespace-nowrap shrink-0"
+              className="hidden md:inline-flex px-4 py-2 text-xs font-medium text-white bg-[#075E54] hover:bg-[#064E46] rounded-lg transition-colors whitespace-nowrap shrink-0"
             >
               New Thread
             </button>
           </div>
         </div>
-
-        {/* Compact Mobile Navigation */}
-        <div className="md:hidden border-t border-slate-100 px-4 py-2 flex items-center gap-4 overflow-x-auto text-xs font-medium text-slate-600">
-          {(
-            [
-              {
-                id: 'inbox',
-                label:
-                  liveConversations.length > 0
-                    ? `Live Inbox (${liveConversations.length})`
-                    : 'Live Inbox',
-              },
-              { id: 'simulator', label: 'Simulator' },
-              { id: 'knowledge', label: 'Knowledge Base' },
-              {
-                id: 'escalations',
-                label: pendingCount > 0 ? `Escalations (${pendingCount})` : 'Escalations',
-              },
-              { id: 'setup', label: 'WhatsApp Setup' },
-            ] as const
-          ).map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setActiveTab(item.id)}
-              className={`whitespace-nowrap shrink-0 py-0.5 ${
-                activeTab === item.id ? 'text-[#075E54] font-semibold' : 'text-slate-600'
-              }`}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
       </header>
 
       {/* Main Content Workspace */}
-      <main className="flex-1 max-w-[1320px] w-full mx-auto px-4 sm:px-6 py-6">
-        <div className="mb-5 flex flex-col sm:flex-row sm:items-baseline justify-between gap-2">
-          <p className="text-xs text-slate-500">
-            {config.businessName} · {config.website} · Agent: {config.agentName} ·{' '}
+      <main
+        className={`flex-1 max-w-[1320px] w-full mx-auto px-4 sm:px-6 ${
+          isInMobileChatThread
+            ? 'pt-0 pb-0 lg:py-6'
+            : 'pt-4 pb-24 md:py-6'
+        }`}
+      >
+        <div
+          className={`mb-4 md:mb-5 flex-col sm:flex-row sm:items-baseline justify-between gap-2 ${
+            isInMobileChatThread ? 'hidden lg:flex' : 'flex'
+          }`}
+        >
+          <p className="text-xs text-slate-500 truncate">
+            {config.businessName} · Agent: {config.agentName} ·{' '}
             {waStatus?.lastVerification?.connected
-              ? `Meta WhatsApp Connected (${waStatus.lastVerification.displayPhoneNumber || 'Verified'})`
+              ? `WhatsApp Connected (${waStatus.lastVerification.displayPhoneNumber || 'Verified'})`
               : waStatus?.configured
-              ? 'WhatsApp Cloud Ready (Unverified)'
+              ? 'WhatsApp Ready'
               : 'WhatsApp Setup Pending'}
           </p>
         </div>
 
         {activeTab === 'inbox' && (
           <LiveInboxView
-            conversations={liveConversations}
+            conversations={whatsappConversations}
             focusedPhone={focusedPhone}
             onSendManualReply={handleSendManualReply}
             onToggleAiPause={handleToggleAiPause}
             onSaveChatInstructions={handleSaveChatInstructions}
             onTriggerAiFollowUp={handleTriggerAiFollowUp}
             onTriggerTestIncoming={handleTriggerTestIncoming}
-            onNavigateSetup={() => setActiveTab('setup')}
+            onNavigateSetup={() => selectTab('setup')}
+            onMobileThreadOpenChange={setMobileThreadOpen}
+          />
+        )}
+
+        {activeTab === 'webchat' && (
+          <WebsiteChatsView
+            conversations={websiteConversations}
+            focusedSessionId={focusedPhone}
+            allowedOrigins={waStatus?.allowedWidgetOrigins}
+            businessName={config.businessName}
+            agentName={config.agentName}
+            onSendManualReply={handleSendManualReply}
+            onToggleAiPause={handleToggleAiPause}
+            onSaveChatInstructions={handleSaveChatInstructions}
+            onTriggerAiFollowUp={handleTriggerAiFollowUp}
+            onTriggerTestWebsiteMessage={handleTriggerTestWebsiteMessage}
+            onNavigateSetup={() => selectTab('setup')}
+            onMobileThreadOpenChange={setMobileThreadOpen}
           />
         )}
 
@@ -691,7 +771,7 @@ export default function App() {
             errorMessage={errorMessage}
             onSendMessage={handleSendMessage}
             onResetChat={handleResetChat}
-            onNavigateEscalations={() => setActiveTab('escalations')}
+            onNavigateEscalations={() => selectTab('escalations')}
           />
         )}
 
@@ -706,7 +786,7 @@ export default function App() {
           <EscalationsView
             tickets={allTickets}
             onToggleTicketStatus={handleToggleTicketStatus}
-            onReturnToSimulator={() => setActiveTab('simulator')}
+            onReturnToSimulator={() => selectTab('simulator')}
           />
         )}
 
@@ -720,21 +800,223 @@ export default function App() {
             onSaveAdminNotification={handleSaveAdminNotification}
             onTestAdminNotification={handleTestAdminNotification}
             onTriggerTestIncoming={handleTriggerTestIncoming}
-            onNavigateInbox={() => setActiveTab('inbox')}
+            onNavigateInbox={() => selectTab('inbox')}
+            onNavigateWebchat={() => selectTab('webchat')}
           />
         )}
       </main>
 
-      {/* Real-time incoming WhatsApp text pop-up alerts */}
+      {/* Mobile Bottom Tab Bar (Natural Thumb Zone — hidden while reading an active mobile chat thread) */}
+      {!isInMobileChatThread && (
+        <nav
+          aria-label="Mobile navigation"
+          className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 pb-safe"
+        >
+          <div className="grid grid-cols-5 items-center h-[60px]">
+            <button
+              type="button"
+              onClick={() => selectTab('inbox')}
+              className={`min-h-[48px] flex flex-col items-center justify-center gap-0.5 transition-colors relative ${
+                activeTab === 'inbox' ? 'text-[#075E54]' : 'text-slate-500'
+              }`}
+            >
+              <div className="relative">
+                <MessageSquare className="w-5 h-5" strokeWidth={activeTab === 'inbox' ? 2.25 : 1.75} />
+                {whatsappConversations.length > 0 && (
+                  <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-[#075E54] text-white text-[10px] font-semibold flex items-center justify-center tabular-nums">
+                    {whatsappConversations.length > 99 ? '99+' : whatsappConversations.length}
+                  </span>
+                )}
+              </div>
+              <span className="text-[10px] font-medium tracking-tight">WhatsApp</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => selectTab('webchat')}
+              className={`min-h-[48px] flex flex-col items-center justify-center gap-0.5 transition-colors relative ${
+                activeTab === 'webchat' ? 'text-[#075E54]' : 'text-slate-500'
+              }`}
+            >
+              <div className="relative">
+                <Globe className="w-5 h-5" strokeWidth={activeTab === 'webchat' ? 2.25 : 1.75} />
+                {websiteConversations.length > 0 && (
+                  <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-[#075E54] text-white text-[10px] font-semibold flex items-center justify-center tabular-nums">
+                    {websiteConversations.length > 99 ? '99+' : websiteConversations.length}
+                  </span>
+                )}
+              </div>
+              <span className="text-[10px] font-medium tracking-tight">Website</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => selectTab('escalations')}
+              className={`min-h-[48px] flex flex-col items-center justify-center gap-0.5 transition-colors relative ${
+                activeTab === 'escalations' ? 'text-[#075E54]' : 'text-slate-500'
+              }`}
+            >
+              <div className="relative">
+                <AlertTriangle className="w-5 h-5" strokeWidth={activeTab === 'escalations' ? 2.25 : 1.75} />
+                {pendingCount > 0 && (
+                  <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-amber-600 text-white text-[10px] font-semibold flex items-center justify-center tabular-nums">
+                    {pendingCount > 99 ? '99+' : pendingCount}
+                  </span>
+                )}
+              </div>
+              <span className="text-[10px] font-medium tracking-tight">Alerts</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => selectTab('knowledge')}
+              className={`min-h-[48px] flex flex-col items-center justify-center gap-0.5 transition-colors ${
+                activeTab === 'knowledge' ? 'text-[#075E54]' : 'text-slate-500'
+              }`}
+            >
+              <BookOpen className="w-5 h-5" strokeWidth={activeTab === 'knowledge' ? 2.25 : 1.75} />
+              <span className="text-[10px] font-medium tracking-tight">Knowledge</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setMoreSheetOpen(true)}
+              aria-expanded={moreSheetOpen}
+              className={`min-h-[48px] flex flex-col items-center justify-center gap-0.5 transition-colors ${
+                moreSheetOpen || isMoreTabActive ? 'text-[#075E54]' : 'text-slate-500'
+              }`}
+            >
+              <Menu className="w-5 h-5" strokeWidth={moreSheetOpen || isMoreTabActive ? 2.25 : 1.75} />
+              <span className="text-[10px] font-medium tracking-tight">More</span>
+            </button>
+          </div>
+        </nav>
+      )}
+
+      {/* Mobile "More" Bottom Sheet */}
+      {moreSheetOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="More tools"
+          onClick={() => setMoreSheetOpen(false)}
+          className="md:hidden fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-[2px] flex items-end"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full bg-white rounded-t-3xl border-t border-slate-200 shadow-2xl px-4 pt-3 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))]"
+          >
+            <div className="w-10 h-1.5 bg-slate-300 rounded-full mx-auto mb-4" />
+            <div className="flex items-center justify-between px-1 mb-3">
+              <h2 className="text-sm font-display font-semibold text-slate-900">
+                Studio Tools
+              </h2>
+              <button
+                type="button"
+                onClick={() => setMoreSheetOpen(false)}
+                aria-label="Close menu"
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-1.5">
+              <button
+                type="button"
+                onClick={() => selectTab('setup')}
+                className={`w-full min-h-[52px] px-3.5 py-2.5 rounded-2xl flex items-center gap-3.5 text-left transition-colors ${
+                  activeTab === 'setup'
+                    ? 'bg-emerald-50 text-[#075E54]'
+                    : 'hover:bg-slate-50 active:bg-slate-100 text-slate-800'
+                }`}
+              >
+                <div className="w-9 h-9 rounded-xl bg-slate-100 flex items-center justify-center shrink-0">
+                  <Settings className="w-4 h-4 text-[#075E54]" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-semibold">WhatsApp &amp; Widget Setup</p>
+                  <p className="text-xs text-slate-500 truncate">
+                    Meta API status, alert number &amp; website embed snippet
+                  </p>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => selectTab('simulator')}
+                className={`w-full min-h-[52px] px-3.5 py-2.5 rounded-2xl flex items-center gap-3.5 text-left transition-colors ${
+                  activeTab === 'simulator'
+                    ? 'bg-emerald-50 text-[#075E54]'
+                    : 'hover:bg-slate-50 active:bg-slate-100 text-slate-800'
+                }`}
+              >
+                <div className="w-9 h-9 rounded-xl bg-slate-100 flex items-center justify-center shrink-0">
+                  <FlaskConical className="w-4 h-4 text-[#075E54]" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-semibold">AI Simulator</p>
+                  <p className="text-xs text-slate-500 truncate">
+                    Test Sara replies, syllabus photos &amp; escalation triggers
+                  </p>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMoreSheetOpen(false);
+                  handleResetChat();
+                }}
+                className="w-full min-h-[52px] px-3.5 py-2.5 rounded-2xl flex items-center gap-3.5 text-left hover:bg-slate-50 active:bg-slate-100 text-slate-800 transition-colors"
+              >
+                <div className="w-9 h-9 rounded-xl bg-emerald-50 flex items-center justify-center shrink-0">
+                  <Plus className="w-4 h-4 text-[#075E54]" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-semibold">New Simulator Thread</p>
+                  <p className="text-xs text-slate-500 truncate">
+                    Start a fresh test conversation with {config.agentName}
+                  </p>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleToggleSound}
+                className="w-full min-h-[52px] px-3.5 py-2.5 rounded-2xl flex items-center gap-3.5 text-left hover:bg-slate-50 active:bg-slate-100 text-slate-800 transition-colors"
+              >
+                <div className="w-9 h-9 rounded-xl bg-slate-100 flex items-center justify-center shrink-0">
+                  {soundEnabled ? (
+                    <Bell className="w-4 h-4 text-[#075E54]" />
+                  ) : (
+                    <BellOff className="w-4 h-4 text-slate-500" />
+                  )}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-semibold">
+                    Incoming Sound Alerts: {soundEnabled ? 'On' : 'Muted'}
+                  </p>
+                  <p className="text-xs text-slate-500 truncate">
+                    Tap to {soundEnabled ? 'mute' : 'enable'} live message chimes
+                  </p>
+                </div>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Real-time incoming WhatsApp & Website text pop-up alerts */}
       {incomingAlerts.length > 0 && (
         <div
           aria-live="polite"
-          className="fixed bottom-5 right-5 z-50 flex flex-col gap-2.5 w-[340px] max-w-[calc(100vw-2rem)]"
+          className="fixed bottom-[76px] md:bottom-5 left-3 right-3 sm:left-auto sm:right-5 z-50 flex flex-col gap-2.5 sm:w-[340px]"
         >
           {incomingAlerts.map((alert) => (
             <div
               key={alert.id}
-              className="bg-white border border-slate-200 border-l-4 border-l-[#075E54] rounded-xl shadow-lg p-3.5 transition-all"
+              className="bg-white border border-slate-200 rounded-2xl shadow-lg p-3.5 transition-all"
             >
               <div className="flex items-start justify-between gap-2">
                 <button
@@ -742,8 +1024,12 @@ export default function App() {
                   onClick={() => handleOpenAlertThread(alert)}
                   className="flex items-start gap-2.5 text-left min-w-0 flex-1 group"
                 >
-                  <div className="w-8 h-8 rounded-lg bg-emerald-50 text-[#075E54] flex items-center justify-center shrink-0 mt-0.5">
-                    <MessageSquare className="w-4 h-4" />
+                  <div className="w-9 h-9 rounded-xl bg-emerald-50 text-[#075E54] flex items-center justify-center shrink-0 mt-0.5">
+                    {alert.channel === 'website' ? (
+                      <Globe className="w-4 h-4" />
+                    ) : (
+                      <MessageSquare className="w-4 h-4" />
+                    )}
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-2">
@@ -754,14 +1040,20 @@ export default function App() {
                         {alert.timestamp}
                       </span>
                     </div>
-                    <p className="text-[11px] text-slate-500 font-mono truncate">
-                      +{alert.phone.replace(/^\+/, '')}
+                    <p className="text-[11px] text-slate-500 truncate">
+                      <span className="font-medium text-[#075E54]">
+                        {alert.channel === 'website' ? 'Website' : 'WhatsApp'}
+                      </span>
+                      {' · '}
+                      <span className={alert.channel === 'whatsapp' ? 'font-mono' : ''}>
+                        {alert.subtitle}
+                      </span>
                     </p>
                     <p className="text-xs text-slate-700 mt-1 line-clamp-2 leading-snug">
                       {alert.text}
                     </p>
                     <span className="inline-block text-[11px] font-medium text-[#075E54] mt-1.5 group-hover:underline">
-                      Open conversation
+                      {alert.channel === 'website' ? 'Open website chat' : 'Open conversation'}
                     </span>
                   </div>
                 </button>
@@ -769,9 +1061,9 @@ export default function App() {
                   type="button"
                   onClick={() => dismissIncomingAlert(alert.id)}
                   aria-label="Dismiss notification"
-                  className="p-1 text-slate-400 hover:text-slate-600 rounded-md hover:bg-slate-100 shrink-0"
+                  className="min-h-[36px] min-w-[36px] flex items-center justify-center text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100 shrink-0"
                 >
-                  <X className="w-3.5 h-3.5" />
+                  <X className="w-4 h-4" />
                 </button>
               </div>
             </div>

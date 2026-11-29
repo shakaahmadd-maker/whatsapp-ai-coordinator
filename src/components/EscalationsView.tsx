@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { CheckCircle2, Clock, Search } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, ChevronRight, Clock, Search } from 'lucide-react';
 import type { EscalationTicket } from '../types/agent';
 
 interface EscalationsViewProps {
@@ -16,6 +16,7 @@ export const EscalationsView: React.FC<EscalationsViewProps> = ({
   const [filter, setFilter] = useState<'all' | 'Pending' | 'Resolved'>('all');
   const [query, setQuery] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(tickets[0]?.id ?? null);
+  const [mobilePane, setMobilePane] = useState<'list' | 'detail'>('list');
 
   const filtered = tickets.filter((t) => {
     const matchesStatus = filter === 'all' || t.status === filter;
@@ -33,7 +34,7 @@ export const EscalationsView: React.FC<EscalationsViewProps> = ({
 
   if (tickets.length === 0) {
     return (
-      <div className="max-w-3xl mx-auto bg-white border border-slate-200 rounded-xl p-10 text-center">
+      <div className="max-w-3xl mx-auto bg-white border border-slate-200 rounded-2xl lg:rounded-xl p-8 sm:p-10 text-center">
         <h2 className="text-base font-display font-semibold text-slate-900">
           No Human Escalations Yet
         </h2>
@@ -43,7 +44,7 @@ export const EscalationsView: React.FC<EscalationsViewProps> = ({
         <button
           type="button"
           onClick={onReturnToSimulator}
-          className="mt-5 px-4 py-2 text-xs font-medium text-white bg-[#075E54] hover:bg-[#064E46] rounded-lg transition-colors"
+          className="mt-5 min-h-[44px] px-5 py-2.5 text-xs font-medium text-white bg-[#075E54] hover:bg-[#064E46] rounded-xl lg:rounded-lg transition-colors"
         >
           Test Escalation in Simulator
         </button>
@@ -53,15 +54,19 @@ export const EscalationsView: React.FC<EscalationsViewProps> = ({
 
   return (
     <div className="space-y-4">
-      {/* Filter & Search Bar */}
-      <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg w-fit">
+      {/* Filter & Search Bar (hidden on mobile when inspecting a single ticket) */}
+      <div
+        className={`bg-white border border-slate-200 rounded-2xl lg:rounded-xl p-3.5 sm:p-4 flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+          mobilePane === 'detail' ? 'hidden lg:flex' : 'flex'
+        }`}
+      >
+        <div className="grid grid-cols-3 sm:flex items-center gap-1 p-1 bg-slate-100 rounded-xl sm:rounded-lg sm:w-fit">
           {(['all', 'Pending', 'Resolved'] as const).map((tab) => (
             <button
               key={tab}
               type="button"
               onClick={() => setFilter(tab)}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+              className={`min-h-[38px] sm:min-h-0 px-3 py-1.5 text-xs font-medium rounded-lg sm:rounded-md transition-colors whitespace-nowrap ${
                 filter === tab
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
@@ -73,21 +78,81 @@ export const EscalationsView: React.FC<EscalationsViewProps> = ({
         </div>
 
         <div className="relative w-full sm:w-72">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search reason or ticket ID..."
-            className="w-full pl-9 pr-3 py-2 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-700/20 focus:border-emerald-700"
+            className="w-full min-h-[42px] sm:min-h-0 pl-9 pr-3 py-2 text-[16px] sm:text-xs bg-white border border-slate-200 rounded-xl sm:rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-700/20 focus:border-emerald-700"
           />
         </div>
       </div>
 
-      {/* Table + Detail Split */}
+      {/* Table (Desktop) + Touch List (Mobile) + Detail Split */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl overflow-hidden">
-          <table className="w-full text-left border-collapse">
+        {/* Ticket List */}
+        <div
+          className={`lg:col-span-7 bg-white border border-slate-200 rounded-2xl lg:rounded-xl overflow-hidden ${
+            mobilePane === 'detail' ? 'hidden lg:block' : 'block'
+          }`}
+        >
+          {/* Mobile Interactive Tap List Rows */}
+          <div className="lg:hidden divide-y divide-slate-100">
+            {filtered.length === 0 ? (
+              <div className="py-10 px-4 text-center text-xs text-slate-500">
+                No matching escalation tickets.
+              </div>
+            ) : (
+              filtered.map((ticket) => (
+                <button
+                  key={ticket.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedId(ticket.id);
+                    setMobilePane('detail');
+                  }}
+                  className="w-full text-left px-4 py-3.5 min-h-[72px] flex items-center gap-3 hover:bg-slate-50 active:bg-slate-100 transition-colors"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-xs font-semibold text-slate-700 tabular-nums">
+                        {ticket.id}
+                      </span>
+                      <span className="text-[11px] text-slate-500 tabular-nums shrink-0">
+                        {ticket.createdAt}
+                      </span>
+                    </div>
+                    <p className="text-sm font-semibold text-slate-900 mt-1 line-clamp-1">
+                      {ticket.reason}
+                    </p>
+                    <div className="flex items-center gap-2 mt-1 text-xs">
+                      <span
+                        className={`inline-flex items-center gap-1 font-medium ${
+                          ticket.status === 'Pending'
+                            ? 'text-amber-700'
+                            : 'text-emerald-700'
+                        }`}
+                      >
+                        {ticket.status === 'Pending' ? (
+                          <Clock className="w-3.5 h-3.5" />
+                        ) : (
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                        )}
+                        <span>{ticket.status}</span>
+                      </span>
+                      <span className="text-slate-300">·</span>
+                      <span className="text-slate-500 truncate">{ticket.language}</span>
+                    </div>
+                  </div>
+                  <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                </button>
+              ))
+            )}
+          </div>
+
+          {/* Desktop Table */}
+          <table className="hidden lg:table w-full text-left border-collapse">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50 text-[12px] font-semibold text-slate-600">
                 <th className="py-2.5 px-4">Ticket</th>
@@ -147,10 +212,23 @@ export const EscalationsView: React.FC<EscalationsViewProps> = ({
         </div>
 
         {/* Selected Ticket Transcript */}
-        <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-5">
+        <div
+          className={`lg:col-span-5 bg-white border border-slate-200 rounded-2xl lg:rounded-xl p-4 sm:p-5 ${
+            mobilePane === 'detail' ? 'block' : 'hidden lg:block'
+          }`}
+        >
           {activeTicket ? (
             <div className="space-y-4">
-              <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-200">
+              <button
+                type="button"
+                onClick={() => setMobilePane('list')}
+                className="lg:hidden min-h-[40px] -ml-1 px-2 inline-flex items-center gap-1.5 text-xs font-medium text-[#075E54] hover:bg-emerald-50 rounded-lg"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                <span>All Escalation Tickets</span>
+              </button>
+
+              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 pb-3 border-b border-slate-200">
                 <div>
                   <p className="font-mono text-xs text-slate-500 tabular-nums">
                     {activeTicket.id} · {activeTicket.language}
@@ -162,7 +240,7 @@ export const EscalationsView: React.FC<EscalationsViewProps> = ({
                 <button
                   type="button"
                   onClick={() => onToggleTicketStatus(activeTicket.id)}
-                  className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-800 whitespace-nowrap shrink-0"
+                  className="min-h-[44px] sm:min-h-0 px-3.5 py-2 sm:py-1.5 text-xs font-medium rounded-xl sm:rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-800 whitespace-nowrap shrink-0"
                 >
                   {activeTicket.status === 'Pending' ? 'Mark Resolved' : 'Reopen'}
                 </button>
@@ -172,11 +250,11 @@ export const EscalationsView: React.FC<EscalationsViewProps> = ({
                 <p className="text-xs font-semibold text-slate-700 mb-2">
                   Conversation Transcript
                 </p>
-                <div className="space-y-2.5 max-h-80 overflow-y-auto pr-1">
+                <div className="space-y-2.5 max-h-[60vh] lg:max-h-80 overflow-y-auto pr-1">
                   {activeTicket.transcript.map((item, idx) => (
                     <div
                       key={idx}
-                      className="p-2.5 rounded-lg bg-slate-50 border border-slate-200/80 text-xs"
+                      className="p-3 rounded-xl lg:rounded-lg bg-slate-50 border border-slate-200/80 text-xs"
                     >
                       <div className="flex items-center justify-between text-[11px] text-slate-500 mb-1">
                         <span className="font-semibold text-slate-700">

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { BellRing, Check, CheckCircle2, Copy, AlertTriangle, Send, RefreshCw } from 'lucide-react';
+import { BellRing, Check, CheckCircle2, Copy, AlertTriangle, Send, RefreshCw, Globe } from 'lucide-react';
 import type {
   AdminNotificationSettings,
   KnowledgeBaseConfig,
@@ -17,6 +17,7 @@ interface WhatsAppSetupViewProps {
   onTestAdminNotification: () => Promise<AdminNotificationSettings['lastAttempt']>;
   onTriggerTestIncoming: (phone: string, contactName: string, text: string) => Promise<void>;
   onNavigateInbox: () => void;
+  onNavigateWebchat: () => void;
 }
 
 const GRAPH_VERSIONS = ['v27.0', 'v26.0', 'v25.0', 'v24.0', 'v23.0', 'v22.0', 'v21.0'];
@@ -31,9 +32,11 @@ export const WhatsAppSetupView: React.FC<WhatsAppSetupViewProps> = ({
   onTestAdminNotification,
   onTriggerTestIncoming,
   onNavigateInbox,
+  onNavigateWebchat,
 }) => {
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [copiedPrompt, setCopiedPrompt] = useState(false);
+  const [copiedWidget, setCopiedWidget] = useState(false);
   const [phoneIdInput, setPhoneIdInput] = useState(status?.activePhoneNumberId || '');
   const [graphVersion, setGraphVersion] = useState(status?.graphApiVersion || 'v25.0');
   const [savingPhoneId, setSavingPhoneId] = useState(false);
@@ -80,19 +83,28 @@ export const WhatsAppSetupView: React.FC<WhatsAppSetupViewProps> = ({
     }
   }, [status?.adminNotification?.enabled, status?.adminNotification?.phone]);
 
-  const webhookUrl =
-    typeof window !== 'undefined'
-      ? `${window.location.origin}/api/whatsapp/webhook`
-      : '/api/whatsapp/webhook';
+  const studioOrigin =
+    typeof window !== 'undefined' ? window.location.origin : '';
+
+  const webhookUrl = studioOrigin
+    ? `${studioOrigin}/api/whatsapp/webhook`
+    : '/api/whatsapp/webhook';
+
+  const safeBrand = (config.businessName || 'University Tutors').replace(/["<>]/g, '').trim();
+  const safeAgent = (config.agentName || 'Sara').replace(/["<>]/g, '').trim();
+  const widgetEmbedSnippet = `<script src="${studioOrigin || 'https://your-studio-domain.com'}/widget.js" data-studio-url="${studioOrigin || 'https://your-studio-domain.com'}" data-brand="${safeBrand}" data-agent="${safeAgent}" async defer></script>`;
 
   const compiledPrompt = buildSystemPrompt(config);
 
-  const handleCopy = async (text: string, which: 'url' | 'prompt') => {
+  const handleCopy = async (text: string, which: 'url' | 'prompt' | 'widget') => {
     try {
       await navigator.clipboard.writeText(text);
       if (which === 'url') {
         setCopiedUrl(true);
         setTimeout(() => setCopiedUrl(false), 2000);
+      } else if (which === 'widget') {
+        setCopiedWidget(true);
+        setTimeout(() => setCopiedWidget(false), 2000);
       } else {
         setCopiedPrompt(true);
         setTimeout(() => setCopiedPrompt(false), 2000);
@@ -232,11 +244,11 @@ export const WhatsAppSetupView: React.FC<WhatsAppSetupViewProps> = ({
   const verification = status?.lastVerification;
 
   return (
-    <div className="max-w-5xl mx-auto space-y-6">
+    <div className="max-w-5xl mx-auto space-y-5 sm:space-y-6">
       {/* Section 1: Connection Status & Webhook URL */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-6 space-y-5">
-          <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-slate-200">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 items-start">
+        <div className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl lg:rounded-xl p-4 sm:p-6 space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 pb-4 border-b border-slate-200">
             <div>
               <h1 className="text-lg font-display font-semibold text-slate-900">
                 WhatsApp Cloud API Webhook
@@ -245,11 +257,11 @@ export const WhatsAppSetupView: React.FC<WhatsAppSetupViewProps> = ({
                 Configure your Meta Phone Number ID, verify live Graph API connectivity, and inspect server readiness.
               </p>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="grid grid-cols-2 sm:flex items-center gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => void onRefreshStatus()}
-                className="px-3 py-1.5 text-xs font-medium text-slate-700 border border-slate-200 hover:bg-slate-50 rounded-lg whitespace-nowrap"
+                className="min-h-[44px] sm:min-h-0 px-3 py-2 sm:py-1.5 text-xs font-medium text-slate-700 border border-slate-200 hover:bg-slate-50 rounded-xl sm:rounded-lg whitespace-nowrap"
               >
                 Refresh
               </button>
@@ -257,10 +269,10 @@ export const WhatsAppSetupView: React.FC<WhatsAppSetupViewProps> = ({
                 type="button"
                 disabled={verifying}
                 onClick={() => void handleVerifyLive()}
-                className="px-3.5 py-1.5 text-xs font-medium text-white bg-[#075E54] hover:bg-[#064E46] rounded-lg flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50"
+                className="min-h-[44px] sm:min-h-0 px-3.5 py-2 sm:py-1.5 text-xs font-medium text-white bg-[#075E54] hover:bg-[#064E46] rounded-xl sm:rounded-lg flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-50"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${verifying ? 'animate-spin' : ''}`} />
-                <span>{verifying ? 'Checking...' : 'Verify Live Connection'}</span>
+                <span>{verifying ? 'Checking...' : 'Verify Live'}</span>
               </button>
             </div>
           </div>
@@ -319,14 +331,14 @@ export const WhatsAppSetupView: React.FC<WhatsAppSetupViewProps> = ({
             <label className="block text-xs font-semibold text-slate-700 mb-1.5">
               Meta Webhook Callback URL
             </label>
-            <div className="flex items-center gap-2">
-              <code className="flex-1 px-3.5 py-2 text-xs font-mono bg-slate-50 border border-slate-200 rounded-lg text-slate-900 truncate">
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+              <code className="flex-1 px-3.5 py-2.5 sm:py-2 text-xs font-mono bg-slate-50 border border-slate-200 rounded-xl sm:rounded-lg text-slate-900 overflow-x-auto whitespace-nowrap">
                 {webhookUrl}
               </code>
               <button
                 type="button"
                 onClick={() => handleCopy(webhookUrl, 'url')}
-                className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg flex items-center gap-1.5 shrink-0"
+                className="min-h-[44px] sm:min-h-0 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-xl sm:rounded-lg flex items-center justify-center gap-1.5 shrink-0"
               >
                 {copiedUrl ? <Check className="w-3.5 h-3.5 text-emerald-700" /> : <Copy className="w-3.5 h-3.5" />}
                 <span>{copiedUrl ? 'Copied' : 'Copy URL'}</span>
@@ -595,7 +607,7 @@ export const WhatsAppSetupView: React.FC<WhatsAppSetupViewProps> = ({
       </div>
 
       {/* Section 1.25: Admin WhatsApp Notification Forwarding */}
-      <div className="bg-white border border-slate-200 rounded-xl p-6">
+      <div className="bg-white border border-slate-200 rounded-2xl lg:rounded-xl p-4 sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-slate-200">
           <div className="flex items-start gap-3">
             <div className="w-9 h-9 rounded-lg bg-emerald-50 border border-emerald-200 flex items-center justify-center shrink-0">
@@ -611,7 +623,7 @@ export const WhatsAppSetupView: React.FC<WhatsAppSetupViewProps> = ({
             </div>
           </div>
 
-          <label className="inline-flex items-center gap-2 cursor-pointer select-none text-xs font-medium text-slate-800">
+          <label className="min-h-[40px] inline-flex items-center gap-2 cursor-pointer select-none text-xs font-medium text-slate-800">
             <input
               type="checkbox"
               checked={alertEnabled}
@@ -619,7 +631,7 @@ export const WhatsAppSetupView: React.FC<WhatsAppSetupViewProps> = ({
                 setAlertEnabled(e.target.checked);
                 setAlertFeedback(null);
               }}
-              className="w-4 h-4 accent-[#075E54] rounded"
+              className="w-5 h-5 sm:w-4 sm:h-4 accent-[#075E54] rounded"
             />
             <span>{alertEnabled ? 'Alerts Enabled' : 'Alerts Paused'}</span>
           </label>
@@ -644,25 +656,25 @@ export const WhatsAppSetupView: React.FC<WhatsAppSetupViewProps> = ({
                   setAlertFeedback(null);
                 }}
                 placeholder="923229524271"
-                className="w-full px-3 py-2 text-xs font-mono bg-white border border-slate-200 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-700/20 focus:border-emerald-700"
+                className="w-full min-h-[44px] sm:min-h-0 px-3 py-2 text-[16px] sm:text-xs font-mono bg-white border border-slate-200 rounded-xl sm:rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-700/20 focus:border-emerald-700"
               />
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="grid grid-cols-2 sm:flex items-center gap-2 shrink-0">
               <button
                 type="submit"
                 disabled={savingAlert}
-                className="px-4 py-2 text-xs font-medium text-white bg-[#075E54] hover:bg-[#064E46] rounded-lg transition-colors whitespace-nowrap disabled:opacity-50"
+                className="min-h-[44px] sm:min-h-0 px-4 py-2 text-xs font-medium text-white bg-[#075E54] hover:bg-[#064E46] rounded-xl sm:rounded-lg transition-colors whitespace-nowrap disabled:opacity-50"
               >
-                {savingAlert ? 'Saving...' : 'Save Alert Number'}
+                {savingAlert ? 'Saving...' : 'Save Number'}
               </button>
               <button
                 type="button"
                 disabled={testingAlert || savingAlert}
                 onClick={() => void handleSendTestAlert()}
-                className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap disabled:opacity-50"
+                className="min-h-[44px] sm:min-h-0 px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-xl sm:rounded-lg transition-colors whitespace-nowrap disabled:opacity-50"
               >
-                {testingAlert ? 'Sending Alert...' : 'Send Test Alert'}
+                {testingAlert ? 'Sending...' : 'Test Alert'}
               </button>
             </div>
           </div>
@@ -710,6 +722,57 @@ export const WhatsAppSetupView: React.FC<WhatsAppSetupViewProps> = ({
             </div>
           )}
         </form>
+      </div>
+
+      {/* Section 1.35: Website Chat Widget Embed (university-tutors.com) */}
+      <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-slate-200">
+          <div className="flex items-start gap-3">
+            <div className="w-9 h-9 rounded-lg bg-emerald-50 border border-emerald-200 flex items-center justify-center shrink-0">
+              <Globe className="w-4 h-4 text-[#075E54]" />
+            </div>
+            <div>
+              <h2 className="text-sm font-display font-semibold text-slate-900">
+                Website Chat Widget Embed (university-tutors.com)
+              </h2>
+              <p className="text-xs text-slate-600 mt-0.5">
+                Add this single script tag before the closing <code className="font-mono">&lt;/body&gt;</code> tag on university-tutors.com. Visitor chats arrive in the dedicated <strong>Website Chats</strong> tab and trigger the same Sara AI replies and WhatsApp alerts.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onNavigateWebchat}
+            className="px-3.5 py-1.5 text-xs font-medium text-[#075E54] bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-lg whitespace-nowrap shrink-0"
+          >
+            Open Website Chats
+          </button>
+        </div>
+
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+          <code className="flex-1 px-3.5 py-2.5 text-xs font-mono bg-slate-50 border border-slate-200 rounded-lg text-slate-900 overflow-x-auto whitespace-nowrap">
+            {widgetEmbedSnippet}
+          </code>
+          <button
+            type="button"
+            onClick={() => void handleCopy(widgetEmbedSnippet, 'widget')}
+            className="px-4 py-2.5 text-xs font-medium text-white bg-[#075E54] hover:bg-[#064E46] rounded-lg flex items-center justify-center gap-1.5 shrink-0"
+          >
+            {copiedWidget ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+            <span>{copiedWidget ? 'Copied Snippet' : 'Copy Embed Code'}</span>
+          </button>
+        </div>
+
+        <p className="text-[11px] text-slate-500">
+          Allowed website origins:{' '}
+          <span className="font-mono text-slate-700">
+            {(status?.allowedWidgetOrigins && status.allowedWidgetOrigins.length > 0
+              ? status.allowedWidgetOrigins
+              : ['https://university-tutors.com', 'https://www.university-tutors.com']
+            ).join(', ')}
+          </span>
+          . Add extra staging domains via <code className="font-mono">ALLOWED_WIDGET_ORIGINS</code> in your server environment.
+        </p>
       </div>
 
       {/* Section 1.5: Recent Incoming Meta Webhook Traffic */}

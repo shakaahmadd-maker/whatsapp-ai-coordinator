@@ -20,6 +20,9 @@ import {
   Sparkles,
   ChevronDown,
   ChevronUp,
+  ChevronRight,
+  ArrowLeft,
+  Search,
   Save,
 } from 'lucide-react';
 import type { LiveConversation, LiveConversationMessage } from '../types/agent';
@@ -34,6 +37,7 @@ interface LiveInboxViewProps {
   onTriggerAiFollowUp: (phone: string, instructions: string) => Promise<void>;
   onTriggerTestIncoming: (phone: string, contactName: string, text: string) => Promise<void>;
   onNavigateSetup: () => void;
+  onMobileThreadOpenChange?: (isOpen: boolean) => void;
 }
 
 const DEFAULT_TEST_PHONE = '923229524271';
@@ -120,10 +124,15 @@ export const LiveInboxView: React.FC<LiveInboxViewProps> = ({
   onTriggerAiFollowUp,
   onTriggerTestIncoming,
   onNavigateSetup,
+  onMobileThreadOpenChange,
 }) => {
   const [selectedPhone, setSelectedPhone] = useState<string | null>(
     focusedPhone ?? conversations[0]?.phone ?? null
   );
+  const [mobilePane, setMobilePane] = useState<'list' | 'thread'>(
+    focusedPhone ? 'thread' : 'list'
+  );
+  const [searchQuery, setSearchQuery] = useState('');
   const [replyDraft, setReplyDraft] = useState('');
   const [sendingReply, setSendingReply] = useState(false);
   const [testingSample, setTestingSample] = useState(false);
@@ -138,7 +147,9 @@ export const LiveInboxView: React.FC<LiveInboxViewProps> = ({
     name?: string;
   } | null>(null);
   const [brokenMediaIds, setBrokenMediaIds] = useState<Record<string, boolean>>({});
-  const [instructionsOpen, setInstructionsOpen] = useState(true);
+  const [instructionsOpen, setInstructionsOpen] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
+  );
   const [instructionsDraft, setInstructionsDraft] = useState('');
   const [savingInstructions, setSavingInstructions] = useState(false);
   const [sendingFollowUp, setSendingFollowUp] = useState(false);
@@ -148,20 +159,40 @@ export const LiveInboxView: React.FC<LiveInboxViewProps> = ({
   } | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
 
+  const filteredConversations = conversations.filter((conv) => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return true;
+    const lastText = conv.messages[conv.messages.length - 1]?.text?.toLowerCase() || '';
+    return (
+      conv.contactName.toLowerCase().includes(q) ||
+      conv.phone.toLowerCase().includes(q) ||
+      lastText.includes(q)
+    );
+  });
+
   const activeConv =
     conversations.find((c) => c.phone === selectedPhone) ?? conversations[0] ?? null;
 
   useEffect(() => {
-    if (focusedPhone) {
+    if (focusedPhone && conversations.some((c) => c.phone === focusedPhone)) {
       setSelectedPhone(focusedPhone);
+      setMobilePane('thread');
     }
-  }, [focusedPhone]);
+  }, [focusedPhone, conversations]);
 
   useEffect(() => {
     if (!selectedPhone && conversations.length > 0) {
       setSelectedPhone(conversations[0].phone);
     }
   }, [conversations, selectedPhone]);
+
+  useEffect(() => {
+    const isThreadVisible = mobilePane === 'thread' && Boolean(activeConv);
+    onMobileThreadOpenChange?.(isThreadVisible);
+    return () => {
+      onMobileThreadOpenChange?.(false);
+    };
+  }, [mobilePane, activeConv, onMobileThreadOpenChange]);
 
   // Sync per-chat instructions textarea when switching conversations or when saved on server
   useEffect(() => {
@@ -171,7 +202,7 @@ export const LiveInboxView: React.FC<LiveInboxViewProps> = ({
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [activeConv?.messages.length]);
+  }, [activeConv?.messages.length, mobilePane]);
 
   useEffect(() => {
     if (!lightboxMedia) return;
@@ -275,6 +306,7 @@ export const LiveInboxView: React.FC<LiveInboxViewProps> = ({
         testMessage.trim()
       );
       setSelectedPhone(phoneToUse);
+      setMobilePane('thread');
       setShowTestPanel(false);
     } finally {
       setTestingSample(false);
@@ -364,11 +396,15 @@ export const LiveInboxView: React.FC<LiveInboxViewProps> = ({
     <>
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left Column: Active WhatsApp Threads + Simulate Incoming Tool */}
-        <div className="lg:col-span-4 bg-white border border-slate-200 rounded-xl overflow-hidden">
+        <div
+          className={`lg:col-span-4 bg-white border border-slate-200 rounded-2xl lg:rounded-xl overflow-hidden ${
+            mobilePane === 'thread' ? 'hidden lg:block' : 'block'
+          }`}
+        >
           <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <h2 className="text-sm font-display font-semibold text-slate-900">
-                Client Threads
+                WhatsApp Chats
               </h2>
               <span className="text-xs text-slate-500 tabular-nums">
                 ({conversations.length})
@@ -377,20 +413,44 @@ export const LiveInboxView: React.FC<LiveInboxViewProps> = ({
             <button
               type="button"
               onClick={() => setShowTestPanel((v) => !v)}
-              className="px-2.5 py-1 text-[11px] font-medium text-[#075E54] bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-md transition-colors flex items-center gap-1 whitespace-nowrap"
+              className="min-h-[38px] lg:min-h-0 px-3 py-1.5 lg:px-2.5 lg:py-1 text-xs lg:text-[11px] font-medium text-[#075E54] bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-lg lg:rounded-md transition-colors flex items-center gap-1.5 whitespace-nowrap"
             >
               {showTestPanel ? (
                 <>
-                  <X className="w-3 h-3" />
+                  <X className="w-3.5 h-3.5" />
                   <span>Close Test</span>
                 </>
               ) : (
                 <>
-                  <FlaskConical className="w-3 h-3" />
-                  <span>Simulate Incoming</span>
+                  <FlaskConical className="w-3.5 h-3.5" />
+                  <span>Simulate</span>
                 </>
               )}
             </button>
+          </div>
+
+          {/* Search Bar */}
+          <div className="px-3.5 py-2.5 border-b border-slate-100 bg-slate-50/60">
+            <div className="relative">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search name, phone, or message..."
+                className="w-full pl-9 pr-8 py-2 text-[16px] sm:text-xs bg-white border border-slate-200 rounded-xl lg:rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-700/20 focus:border-emerald-700"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Clear search"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
           </div>
 
           {/* Inline Simulate / Test Incoming Message Form */}
@@ -399,7 +459,7 @@ export const LiveInboxView: React.FC<LiveInboxViewProps> = ({
               onSubmit={handleSimulateSubmit}
               className="p-3.5 bg-slate-50 border-b border-slate-200 space-y-2.5"
             >
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
                   <label className="block text-[11px] font-medium text-slate-700 mb-1">
                     External Phone
@@ -409,7 +469,7 @@ export const LiveInboxView: React.FC<LiveInboxViewProps> = ({
                     value={testPhone}
                     onChange={(e) => setTestPhone(e.target.value)}
                     placeholder={DEFAULT_TEST_PHONE}
-                    className="w-full px-2.5 py-1.5 text-xs font-mono bg-white border border-slate-200 rounded-md focus:outline-none focus:border-emerald-700"
+                    className="w-full px-3 py-2 text-[16px] sm:text-xs font-mono bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-700"
                   />
                 </div>
                 <div>
@@ -420,7 +480,7 @@ export const LiveInboxView: React.FC<LiveInboxViewProps> = ({
                     type="text"
                     value={testName}
                     onChange={(e) => setTestName(e.target.value)}
-                    className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-md focus:outline-none focus:border-emerald-700"
+                    className="w-full px-3 py-2 text-[16px] sm:text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-700"
                   />
                 </div>
               </div>
@@ -437,106 +497,133 @@ export const LiveInboxView: React.FC<LiveInboxViewProps> = ({
                   rows={2}
                   value={testMessage}
                   onChange={(e) => setTestMessage(e.target.value)}
-                  className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-md focus:outline-none focus:border-emerald-700"
+                  className="w-full px-3 py-2 text-[16px] sm:text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-700"
                 />
               </div>
               <button
                 type="submit"
                 disabled={testingSample || !testMessage.trim()}
-                className="w-full py-1.5 px-3 text-xs font-medium text-white bg-[#075E54] hover:bg-[#064E46] rounded-md transition-colors disabled:opacity-50"
+                className="w-full min-h-[44px] lg:min-h-0 py-2 px-3 text-xs font-medium text-white bg-[#075E54] hover:bg-[#064E46] rounded-lg transition-colors disabled:opacity-50"
               >
                 {testingSample ? 'Sending to Sara...' : 'Send Simulated Message'}
               </button>
             </form>
           )}
 
-          <div className="divide-y divide-slate-100 max-h-[580px] overflow-y-auto">
-            {conversations.map((conv) => {
-              const lastMsg = conv.messages[conv.messages.length - 1];
-              const isSelected = activeConv?.phone === conv.phone;
-              const previewText = lastMsg
-                ? lastMsg.text?.trim() || getMediaPreviewLabel(lastMsg)
-                : '';
-              const lastMediaKind = lastMsg ? getEffectiveMediaKind(lastMsg) : null;
+          <div className="divide-y divide-slate-100 lg:max-h-[540px] lg:overflow-y-auto">
+            {filteredConversations.length === 0 ? (
+              <div className="px-4 py-10 text-center text-xs text-slate-500">
+                No WhatsApp chats match &ldquo;{searchQuery}&rdquo;.
+              </div>
+            ) : (
+              filteredConversations.map((conv) => {
+                const lastMsg = conv.messages[conv.messages.length - 1];
+                const isSelected = activeConv?.phone === conv.phone;
+                const previewText = lastMsg
+                  ? lastMsg.text?.trim() || getMediaPreviewLabel(lastMsg)
+                  : '';
+                const lastMediaKind = lastMsg ? getEffectiveMediaKind(lastMsg) : null;
 
-              return (
-                <button
-                  key={conv.phone}
-                  type="button"
-                  onClick={() => setSelectedPhone(conv.phone)}
-                  className={`w-full text-left px-4 py-3 transition-colors ${
-                    isSelected ? 'bg-emerald-50/60' : 'hover:bg-slate-50'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-slate-900 truncate">
-                      {conv.contactName}
-                    </span>
-                    <span className="text-[11px] text-slate-500 tabular-nums shrink-0">
-                      {lastMsg?.timestamp || ''}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between gap-2 mt-0.5">
-                    <span className="font-mono text-[11px] text-slate-500 tabular-nums">
-                      +{conv.phone}
-                    </span>
-                    <div className="flex items-center gap-2 shrink-0">
-                      {conv.customInstructions?.trim() && (
-                        <span
-                          title="Custom Gemini instructions active for this chat"
-                          className="inline-flex items-center gap-0.5 text-[10px] font-medium text-[#075E54]"
-                        >
-                          <Sparkles className="w-3 h-3" />
-                          <span>Note</span>
-                        </span>
-                      )}
-                      <span
-                        className={`text-[11px] font-medium ${
-                          conv.aiPaused ? 'text-amber-700' : 'text-emerald-700'
-                        }`}
-                      >
-                        {conv.aiPaused ? 'Human Takeover' : 'AI Auto-Reply'}
-                      </span>
+                return (
+                  <button
+                    key={conv.phone}
+                    type="button"
+                    onClick={() => {
+                      setSelectedPhone(conv.phone);
+                      setMobilePane('thread');
+                    }}
+                    className={`w-full text-left px-4 py-3.5 lg:py-3 min-h-[72px] lg:min-h-0 transition-colors flex items-center gap-3 active:bg-slate-100 ${
+                      isSelected ? 'lg:bg-emerald-50/60 hover:bg-slate-50' : 'hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="w-10 h-10 lg:w-9 lg:h-9 rounded-full bg-emerald-50 border border-emerald-200/80 flex items-center justify-center shrink-0">
+                      <User className="w-4 h-4 text-[#075E54]" />
                     </div>
-                  </div>
-                  {lastMsg && (
-                    <div className="flex items-center gap-1.5 mt-1.5 min-w-0">
-                      {lastMsg.role !== 'user' && lastMsg.deliveryStatus && (
-                        <DeliveryTicks
-                          status={lastMsg.deliveryStatus}
-                          error={lastMsg.deliveryError}
-                        />
-                      )}
-                      {!lastMsg.text?.trim() && lastMediaKind && (
-                        <span className="text-slate-400 shrink-0">
-                          {lastMediaKind === 'image' || lastMediaKind === 'sticker' ? (
-                            <ImageIcon className="w-3.5 h-3.5" />
-                          ) : lastMediaKind === 'video' ? (
-                            <Film className="w-3.5 h-3.5" />
-                          ) : lastMediaKind === 'audio' ? (
-                            <Volume2 className="w-3.5 h-3.5" />
-                          ) : (
-                            <FileText className="w-3.5 h-3.5" />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-sm lg:text-xs font-semibold text-slate-900 truncate">
+                          {conv.contactName}
+                        </span>
+                        <span className="text-[11px] text-slate-500 tabular-nums shrink-0">
+                          {lastMsg?.timestamp || ''}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 mt-0.5">
+                        <span className="font-mono text-[11px] text-slate-500 tabular-nums truncate">
+                          +{conv.phone}
+                        </span>
+                        <div className="flex items-center gap-2 shrink-0">
+                          {conv.customInstructions?.trim() && (
+                            <span
+                              title="Custom Gemini instructions active for this chat"
+                              className="inline-flex items-center gap-0.5 text-[10px] font-medium text-[#075E54]"
+                            >
+                              <Sparkles className="w-3 h-3" />
+                              <span>Note</span>
+                            </span>
                           )}
-                        </span>
+                          <span
+                            className={`text-[11px] font-medium ${
+                              conv.aiPaused ? 'text-amber-700' : 'text-emerald-700'
+                            }`}
+                          >
+                            {conv.aiPaused ? 'Human' : 'AI Auto'}
+                          </span>
+                        </div>
+                      </div>
+                      {lastMsg && (
+                        <div className="flex items-center gap-1.5 mt-1 min-w-0">
+                          {lastMsg.role !== 'user' && lastMsg.deliveryStatus && (
+                            <DeliveryTicks
+                              status={lastMsg.deliveryStatus}
+                              error={lastMsg.deliveryError}
+                            />
+                          )}
+                          {!lastMsg.text?.trim() && lastMediaKind && (
+                            <span className="text-slate-400 shrink-0">
+                              {lastMediaKind === 'image' || lastMediaKind === 'sticker' ? (
+                                <ImageIcon className="w-3.5 h-3.5" />
+                              ) : lastMediaKind === 'video' ? (
+                                <Film className="w-3.5 h-3.5" />
+                              ) : lastMediaKind === 'audio' ? (
+                                <Volume2 className="w-3.5 h-3.5" />
+                              ) : (
+                                <FileText className="w-3.5 h-3.5" />
+                              )}
+                            </span>
+                          )}
+                          <p className="text-xs text-slate-600 truncate">{previewText}</p>
+                        </div>
                       )}
-                      <p className="text-xs text-slate-600 truncate">{previewText}</p>
                     </div>
-                  )}
-                </button>
-              );
-            })}
+                    <ChevronRight className="w-4 h-4 text-slate-400 shrink-0 lg:hidden" />
+                  </button>
+                );
+              })
+            )}
           </div>
         </div>
 
         {/* Right Column: Live Thread View & Coordinator Takeover */}
-        <div className="lg:col-span-8 bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col h-[640px]">
+        <div
+          className={`lg:col-span-8 bg-white border-y sm:border border-slate-200 sm:rounded-xl overflow-hidden flex-col -mx-4 sm:mx-0 h-[calc(100dvh-56px)] sm:h-[calc(100dvh-96px)] lg:h-[640px] ${
+            mobilePane === 'thread' ? 'flex' : 'hidden lg:flex'
+          }`}
+        >
           {activeConv ? (
             <>
               {/* Thread Header */}
-              <div className="px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-4 shrink-0">
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-9 h-9 rounded-full bg-slate-100 border border-slate-200 flex items-center justify-center shrink-0">
+              <div className="px-3 sm:px-5 py-2.5 sm:py-3.5 border-b border-slate-200 flex items-center justify-between gap-2 sm:gap-4 shrink-0 bg-white">
+                <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => setMobilePane('list')}
+                    aria-label="Back to WhatsApp chats"
+                    className="lg:hidden min-h-[44px] min-w-[44px] -ml-1 flex items-center justify-center rounded-xl text-slate-700 hover:bg-slate-100 active:bg-slate-200 shrink-0"
+                  >
+                    <ArrowLeft className="w-5 h-5" />
+                  </button>
+                  <div className="hidden sm:flex w-9 h-9 rounded-full bg-slate-100 border border-slate-200 items-center justify-center shrink-0">
                     <User className="w-4 h-4 text-slate-600" />
                   </div>
                   <div className="min-w-0">
@@ -544,15 +631,15 @@ export const LiveInboxView: React.FC<LiveInboxViewProps> = ({
                       <h3 className="text-sm font-display font-semibold text-slate-900 truncate">
                         {activeConv.contactName}
                       </h3>
-                      <span className="font-mono text-xs text-slate-500 tabular-nums">
+                      <span className="hidden sm:inline font-mono text-xs text-slate-500 tabular-nums shrink-0">
                         +{activeConv.phone}
                       </span>
                     </div>
-                    <p className="text-xs text-slate-500 truncate mt-0.5">
+                    <p className="text-[11px] sm:text-xs text-slate-500 truncate mt-0.5">
+                      <span className="sm:hidden font-mono">+{activeConv.phone} · </span>
                       {[
                         activeConv.leadProfile?.subject || 'Subject pending',
                         activeConv.leadProfile?.academicLevel || 'Level pending',
-                        activeConv.leadProfile?.language || 'English',
                       ].join(' · ')}
                     </p>
                   </div>
@@ -561,7 +648,7 @@ export const LiveInboxView: React.FC<LiveInboxViewProps> = ({
                 <button
                   type="button"
                   onClick={() => onToggleAiPause(activeConv.phone, !activeConv.aiPaused)}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                  className={`min-h-[40px] sm:min-h-0 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                     activeConv.aiPaused
                       ? 'bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100'
                       : 'bg-amber-50 border-amber-200 text-amber-900 hover:bg-amber-100'
@@ -569,36 +656,39 @@ export const LiveInboxView: React.FC<LiveInboxViewProps> = ({
                 >
                   {activeConv.aiPaused ? (
                     <>
-                      <PlayCircle className="w-3.5 h-3.5" />
-                      <span>Resume AI Replies</span>
+                      <PlayCircle className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                      <span className="sm:hidden">Resume AI</span>
+                      <span className="hidden sm:inline">Resume AI Replies</span>
                     </>
                   ) : (
                     <>
-                      <PauseCircle className="w-3.5 h-3.5" />
-                      <span>Pause AI for Human Takeover</span>
+                      <PauseCircle className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                      <span className="sm:hidden">Pause AI</span>
+                      <span className="hidden sm:inline">Pause AI for Human Takeover</span>
                     </>
                   )}
                 </button>
               </div>
 
               {/* Per-Chat Gemini Instructions Container */}
-              <div className="bg-slate-50 border-b border-slate-200 px-5 py-2.5 shrink-0">
+              <div className="bg-slate-50 border-b border-slate-200 px-4 sm:px-5 py-2 shrink-0">
                 <button
                   type="button"
                   onClick={() => setInstructionsOpen((prev) => !prev)}
-                  className="w-full flex items-center justify-between gap-3 text-left"
+                  className="w-full min-h-[36px] flex items-center justify-between gap-3 text-left"
                 >
                   <div className="flex items-center gap-2 min-w-0">
                     <Sparkles className="w-3.5 h-3.5 text-[#075E54] shrink-0" />
-                    <span className="text-xs font-semibold text-slate-800 whitespace-nowrap">
-                      Gemini Instructions for {activeConv.contactName}
+                    <span className="text-xs font-semibold text-slate-800 truncate">
+                      Gemini Instructions
+                      <span className="hidden sm:inline"> for {activeConv.contactName}</span>
                     </span>
                     {activeConv.customInstructions?.trim() ? (
                       <span className="text-[11px] font-medium text-emerald-700 truncate">
                         · Active{!instructionsOpen ? `: ${activeConv.customInstructions}` : ''}
                       </span>
                     ) : (
-                      <span className="text-[11px] text-slate-500 truncate">
+                      <span className="hidden sm:inline text-[11px] text-slate-500 truncate">
                         · Optional student-specific follow-up or guidance
                       </span>
                     )}
@@ -876,22 +966,23 @@ export const LiveInboxView: React.FC<LiveInboxViewProps> = ({
               {/* Manual Human Coordinator Reply Composer */}
               <form
                 onSubmit={handleManualSubmit}
-                className="bg-[#F0F2F5] border-t border-slate-200 p-3 flex items-center gap-2 shrink-0"
+                className="bg-[#F0F2F5] border-t border-slate-200 px-3 pt-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom,0px))] flex items-center gap-2 shrink-0"
               >
                 <input
                   type="text"
                   value={replyDraft}
                   onChange={(e) => setReplyDraft(e.target.value)}
-                  placeholder={`Reply manually to ${activeConv.contactName} on WhatsApp...`}
-                  className="flex-1 bg-white border border-slate-200 rounded-lg px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-700/20 focus:border-emerald-700"
+                  placeholder={`Reply to ${activeConv.contactName}...`}
+                  className="flex-1 min-h-[44px] bg-white border border-slate-200 rounded-xl lg:rounded-lg px-3.5 py-2 text-[16px] sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-700/20 focus:border-emerald-700"
                 />
                 <button
                   type="submit"
                   disabled={sendingReply || !replyDraft.trim()}
-                  className="px-4 py-2 bg-[#075E54] hover:bg-[#064E46] text-white text-xs font-medium rounded-lg transition-colors flex items-center gap-1.5 shrink-0 disabled:opacity-45"
+                  aria-label="Send reply"
+                  className="min-h-[44px] min-w-[44px] px-3.5 sm:px-4 py-2 bg-[#075E54] hover:bg-[#064E46] text-white text-xs font-medium rounded-xl lg:rounded-lg transition-colors flex items-center justify-center gap-1.5 shrink-0 disabled:opacity-45"
                 >
-                  <Send className="w-3.5 h-3.5" />
-                  <span>Send Reply</span>
+                  <Send className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                  <span className="hidden sm:inline">Send Reply</span>
                 </button>
               </form>
             </>

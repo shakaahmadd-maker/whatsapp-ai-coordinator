@@ -211,21 +211,21 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
   };
 
   return (
-    <div className="max-w-5xl mx-auto space-y-6">
+    <div className="max-w-5xl mx-auto space-y-5 sm:space-y-6">
       {/* Section 1: Q&A Knowledge Bank */}
-      <section className="bg-white border border-slate-200 rounded-xl p-6">
+      <section className="bg-white border border-slate-200 rounded-2xl lg:rounded-xl p-4 sm:p-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-slate-200">
           <div>
-            <div className="flex items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-lg font-display font-semibold text-slate-900">
-                Q&A Knowledge Bank
+                Q&amp;A Knowledge Bank
               </h1>
-              <span className="text-xs font-mono text-slate-500">
+              <span className="text-xs font-mono text-slate-500 tabular-nums">
                 {activeFaqCount} active / {faqItems.length} total
               </span>
             </div>
             <p className="text-sm text-slate-600 mt-1">
-              Add possible questions clients ask and the exact answers {draft.agentName || 'Sara'} should give. Saved entries apply immediately to live WhatsApp chats and the Simulator.
+              Add possible questions clients ask and the exact answers {draft.agentName || 'Sara'} should give. Saved entries apply immediately to live WhatsApp and website chats.
             </p>
           </div>
           <div className="flex items-center gap-3 shrink-0">
@@ -238,7 +238,7 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
             <button
               type="button"
               onClick={showFaqForm && !editingFaqId ? handleCancelFaqForm : handleOpenAddFaq}
-              className="px-4 py-2 text-xs font-medium text-white bg-[#075E54] hover:bg-[#064E46] rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap"
+              className="w-full sm:w-auto min-h-[44px] sm:min-h-0 px-4 py-2 text-xs font-medium text-white bg-[#075E54] hover:bg-[#064E46] rounded-xl sm:rounded-lg transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap"
             >
               {showFaqForm && !editingFaqId ? (
                 <>
@@ -357,17 +357,17 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
         {/* Search & Category Filter */}
         <div className="mt-5 flex flex-col md:flex-row md:items-center justify-between gap-3">
           <div className="relative flex-1 max-w-md">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={faqSearch}
               onChange={(e) => setFaqSearch(e.target.value)}
               placeholder="Search questions, keywords, or answers..."
-              className="w-full pl-9 pr-3.5 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-700/20 focus:border-emerald-700"
+              className="w-full min-h-[44px] sm:min-h-0 pl-9 pr-3.5 py-2 text-[16px] sm:text-sm bg-white border border-slate-200 rounded-xl sm:rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-700/20 focus:border-emerald-700"
             />
           </div>
 
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 md:pb-0">
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1 md:pb-0">
             {availableCategories.map((cat) => {
               const isSelected = selectedCategory === cat;
               return (
@@ -375,7 +375,7 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
                   key={cat}
                   type="button"
                   onClick={() => setSelectedCategory(cat)}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap ${
+                  className={`min-h-[38px] sm:min-h-0 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
                     isSelected
                       ? 'bg-[#075E54] text-white border-[#075E54]'
                       : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
@@ -434,11 +434,11 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
                     ) : null}
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0 pt-1 sm:pt-0">
+                  <div className="flex items-center gap-2 shrink-0 pt-2 sm:pt-0">
                     <button
                       type="button"
                       onClick={() => handleToggleFaq(item.id)}
-                      className={`px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors ${
+                      className={`min-h-[40px] sm:min-h-0 px-3 sm:px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors ${
                         item.enabled
                           ? 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
                           : 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
@@ -449,20 +449,20 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
                     <button
                       type="button"
                       onClick={() => handleStartEditFaq(item)}
-                      className="p-1.5 text-slate-500 hover:text-slate-800 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors"
+                      className="min-h-[40px] min-w-[40px] sm:min-h-0 sm:min-w-0 p-2 sm:p-1.5 flex items-center justify-center text-slate-500 hover:text-slate-800 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors"
                       title="Edit Q&A"
                       aria-label="Edit Q&A"
                     >
-                      <Pencil className="w-3.5 h-3.5" />
+                      <Pencil className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
                     </button>
                     <button
                       type="button"
                       onClick={() => handleDeleteFaq(item.id)}
-                      className="p-1.5 text-slate-500 hover:text-red-700 bg-white border border-slate-200 hover:bg-red-50 rounded-lg transition-colors"
+                      className="min-h-[40px] min-w-[40px] sm:min-h-0 sm:min-w-0 p-2 sm:p-1.5 flex items-center justify-center text-slate-500 hover:text-red-700 bg-white border border-slate-200 hover:bg-red-50 rounded-lg transition-colors"
                       title="Delete Q&A"
                       aria-label="Delete Q&A"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      <Trash2 className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
                     </button>
                   </div>
                 </div>
@@ -473,31 +473,31 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
       </section>
 
       {/* Section 2: Business Identity & Core Policies */}
-      <form onSubmit={handleSaveProfile} className="bg-white border border-slate-200 rounded-xl p-6">
+      <form onSubmit={handleSaveProfile} className="bg-white border border-slate-200 rounded-2xl lg:rounded-xl p-4 sm:p-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-slate-200">
           <div>
             <h2 className="text-lg font-display font-semibold text-slate-900">
-              Business Identity & Core Policies
+              Business Identity &amp; Core Policies
             </h2>
             <p className="text-sm text-slate-600 mt-1">
               Grounds every reply in verified business facts so the assistant never guesses prices, hours, or policies.
             </p>
           </div>
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="grid grid-cols-2 sm:flex items-center gap-2.5 sm:gap-3 shrink-0">
             <button
               type="button"
               onClick={handleRestoreDefaults}
-              className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap"
+              className="min-h-[44px] sm:min-h-0 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-xl sm:rounded-lg transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               <span>Reset Defaults</span>
             </button>
             <button
               type="submit"
-              className="px-4 py-2 text-xs font-medium text-white bg-[#075E54] hover:bg-[#064E46] rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap"
+              className="min-h-[44px] sm:min-h-0 px-4 py-2 text-xs font-medium text-white bg-[#075E54] hover:bg-[#064E46] rounded-xl sm:rounded-lg transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap"
             >
               {savedNotice ? <Check className="w-3.5 h-3.5" /> : null}
-              <span>{savedNotice ? 'Saved & Live for Sara' : 'Save Changes'}</span>
+              <span>{savedNotice ? 'Saved' : 'Save Changes'}</span>
             </button>
           </div>
         </div>

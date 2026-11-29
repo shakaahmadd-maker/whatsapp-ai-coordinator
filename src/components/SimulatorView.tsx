@@ -152,33 +152,33 @@ export const SimulatorView: React.FC<SimulatorViewProps> = ({
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
       {/* Left Column: WhatsApp Live Simulator */}
       <div className="lg:col-span-7 flex flex-col gap-4">
-        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col h-[640px]">
+        <div className="bg-white border border-slate-200 rounded-2xl lg:rounded-xl overflow-hidden flex flex-col h-[calc(100dvh-205px)] min-h-[460px] lg:h-[640px]">
           {/* WhatsApp Header */}
-          <div className="bg-[#075E54] text-white px-4 py-3 flex items-center justify-between gap-4 shrink-0">
-            <div className="flex items-center gap-3 min-w-0">
+          <div className="bg-[#075E54] text-white px-3.5 sm:px-4 py-3 flex items-center justify-between gap-2 sm:gap-4 shrink-0">
+            <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
               {!avatarFailed ? (
                 <img
                   src={AGENT_AVATAR_URL}
                   alt={`${config.agentName} coordinator portrait`}
                   referrerPolicy="no-referrer"
                   onError={() => setAvatarFailed(true)}
-                  className="w-10 h-10 rounded-full object-cover border border-white/20 shrink-0"
+                  className="w-9 h-9 sm:w-10 sm:h-10 rounded-full object-cover border border-white/20 shrink-0"
                 />
               ) : (
-                <div className="w-10 h-10 rounded-full bg-[#128C7E] text-white font-semibold text-sm flex items-center justify-center shrink-0">
+                <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-[#128C7E] text-white font-semibold text-sm flex items-center justify-center shrink-0">
                   {initials || 'AI'}
                 </div>
               )}
               <div className="min-w-0">
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1.5">
                   <span className="font-display font-semibold text-[15px] leading-tight truncate">
                     {config.agentName}
                   </span>
-                  <span className="text-white/75 text-xs truncate">
+                  <span className="hidden sm:inline text-white/75 text-xs truncate">
                     · {config.businessName}
                   </span>
                 </div>
-                <p className="text-[12px] text-emerald-100/90 leading-tight mt-0.5 truncate">
+                <p className="text-[11px] sm:text-[12px] text-emerald-100/90 leading-tight mt-0.5 truncate">
                   {isSending
                     ? 'typing...'
                     : handoffActive
@@ -192,11 +192,14 @@ export const SimulatorView: React.FC<SimulatorViewProps> = ({
               type="button"
               onClick={handleAttachSample}
               disabled={isSending || sampleLoading}
-              className="px-3 py-1.5 text-xs font-medium bg-white/10 hover:bg-white/20 text-white rounded-lg transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 disabled:opacity-50"
+              className="min-h-[40px] sm:min-h-0 px-3 py-1.5 text-xs font-medium bg-white/10 hover:bg-white/20 text-white rounded-lg transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 disabled:opacity-50"
               title="Attach sample biology notes photo to test multimodal reading"
             >
               <ImageIcon className="w-3.5 h-3.5" />
-              <span>{sampleLoading ? 'Loading...' : 'Attach Sample Notes'}</span>
+              <span className="sm:hidden">{sampleLoading ? '...' : 'Sample'}</span>
+              <span className="hidden sm:inline">
+                {sampleLoading ? 'Loading...' : 'Attach Sample Notes'}
+              </span>
             </button>
           </div>
 
@@ -357,7 +360,7 @@ export const SimulatorView: React.FC<SimulatorViewProps> = ({
               type="button"
               onClick={() => fileInputRef.current?.click()}
               disabled={isSending}
-              className="p-2.5 text-slate-600 hover:text-slate-900 hover:bg-slate-200/70 rounded-lg transition-colors shrink-0 disabled:opacity-50"
+              className="min-h-[44px] min-w-[44px] flex items-center justify-center text-slate-600 hover:text-slate-900 hover:bg-slate-200/70 rounded-xl lg:rounded-lg transition-colors shrink-0 disabled:opacity-50"
               title="Attach image, syllabus, or PDF"
               aria-label="Attach file"
             >
@@ -374,14 +377,15 @@ export const SimulatorView: React.FC<SimulatorViewProps> = ({
                   void handleSubmit(e);
                 }
               }}
-              placeholder={`Message ${config.agentName} on WhatsApp...`}
-              className="flex-1 resize-none bg-white border border-slate-200 rounded-lg px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-700/20 focus:border-emerald-700 max-h-28"
+              placeholder={`Message ${config.agentName}...`}
+              className="flex-1 min-h-[44px] resize-none bg-white border border-slate-200 rounded-xl lg:rounded-lg px-3.5 py-2.5 text-[16px] sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-700/20 focus:border-emerald-700 max-h-28"
             />
 
             <button
               type="submit"
               disabled={isSending || (!draft.trim() && !pendingAttachment)}
-              className="px-4 py-2.5 bg-[#075E54] hover:bg-[#064E46] text-white text-sm font-medium rounded-lg transition-colors flex items-center gap-1.5 shrink-0 disabled:opacity-45 disabled:cursor-not-allowed"
+              aria-label="Send message"
+              className="min-h-[44px] min-w-[44px] px-3.5 sm:px-4 py-2.5 bg-[#075E54] hover:bg-[#064E46] text-white text-sm font-medium rounded-xl lg:rounded-lg transition-colors flex items-center justify-center gap-1.5 shrink-0 disabled:opacity-45 disabled:cursor-not-allowed"
             >
               <Send className="w-4 h-4" />
               <span className="hidden sm:inline">Send</span>
@@ -390,7 +394,7 @@ export const SimulatorView: React.FC<SimulatorViewProps> = ({
         </div>
 
         {/* Scenario Test Prompts */}
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
+        <div className="bg-white border border-slate-200 rounded-2xl lg:rounded-xl p-4">
           <div className="flex items-center justify-between gap-4 mb-3">
             <h2 className="text-sm font-display font-semibold text-slate-900">
               Quick Client Scenarios
@@ -403,14 +407,14 @@ export const SimulatorView: React.FC<SimulatorViewProps> = ({
               Clear thread
             </button>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <div className="flex sm:grid sm:grid-cols-2 gap-2 overflow-x-auto no-scrollbar pb-1 sm:pb-0 -mx-1 px-1 sm:mx-0 sm:px-0">
             {TEST_SCENARIOS.map((sc) => (
               <button
                 key={sc.label}
                 type="button"
                 disabled={isSending}
                 onClick={() => handleScenarioClick(sc.prompt)}
-                className="text-left px-3 py-2.5 rounded-lg border border-slate-200 hover:border-slate-300 hover:bg-slate-50 transition-colors disabled:opacity-50"
+                className="min-w-[220px] sm:min-w-0 text-left px-3.5 py-3 sm:py-2.5 rounded-xl lg:rounded-lg border border-slate-200 hover:border-slate-300 hover:bg-slate-50 active:bg-slate-100 transition-colors disabled:opacity-50 shrink-0 sm:shrink"
               >
                 <p className="text-xs font-semibold text-slate-900">{sc.label}</p>
                 <p className="text-[12px] text-slate-500 truncate mt-0.5">{sc.prompt}</p>

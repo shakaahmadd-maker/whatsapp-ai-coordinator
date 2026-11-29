@@ -12,6 +12,7 @@ import {
   DEFAULT_KB_CONFIG,
   findBestMatchingFaq,
 } from './src/utils/promptBuilder.ts';
+import { buildEmbeddableWidgetScript } from './src/utils/widgetScript.ts';
 import type {
   AdminNotificationSettings,
   ChatApiRequest,
@@ -96,6 +97,7 @@ interface ServerStore {
   tickets: EscalationTicket[];
   webhookLogs: WebhookTrafficEntry[];
   adminNotification: AdminNotificationSettings;
+  webchatTokens: Record<string, string>;
 }
 
 function sanitizeFaqItems(raw: unknown): KnowledgeBaseFaqItem[] {
@@ -175,6 +177,10 @@ function loadStore(): ServerStore {
         tickets: Array.isArray(parsed.tickets) ? parsed.tickets : [],
         webhookLogs: Array.isArray(parsed.webhookLogs) ? parsed.webhookLogs.slice(0, 20) : [],
         adminNotification,
+        webchatTokens:
+          parsed.webchatTokens && typeof parsed.webchatTokens === 'object'
+            ? (parsed.webchatTokens as Record<string, string>)
+            : {},
       };
     }
   } catch (err) {
@@ -194,6 +200,7 @@ function loadStore(): ServerStore {
       phone: envAlertPhone || DEFAULT_ADMIN_ALERT_PHONE,
       lastAttempt: null,
     },
+    webchatTokens: {},
   };
 }
 
@@ -1164,14 +1171,24 @@ function buildAdminAlertText(params: {
   text: string;
   mediaKind?: string;
   attachmentName?: string;
+  channel?: 'whatsapp' | 'website';
+  visitorEmail?: string;
+  visitorPhone?: string;
 }): string {
-  const cleanPhone = params.fromPhone.replace(/\D/g, '') || params.fromPhone;
-  const hasRealName =
-    Boolean(params.contactName?.trim()) &&
-    params.contactName.replace(/\D/g, '') !== cleanPhone;
-  const senderLabel = hasRealName
-    ? `${params.contactName.trim()} (+${cleanPhone})`
-    : `+${cleanPhone}`;
+  let senderLabel = '';
+  if (params.channel === 'website') {
+    const contactParts = [params.visitorEmail?.trim(), params.visitorPhone?.trim()].filter(Boolean);
+    const contactSuffix = contactParts.length > 0 ? ` (${contactParts.join(' · ')})` : '';
+    senderLabel = `${params.contactName?.trim() || 'Website Visitor'}${contactSuffix}`;
+  } else {
+    const cleanPhone = params.fromPhone.replace(/\D/g, '') || params.fromPhone;
+    const hasRealName =
+      Boolean(params.contactName?.trim()) &&
+      params.contactName.replace(/\D/g, '') !== cleanPhone;
+    senderLabel = hasRealName
+      ? `${params.contactName.trim()} (+${cleanPhone})`
+      : `+${cleanPhone}`;
+  }
 
   let preview = params.text.trim();
   if (!preview) {
@@ -1189,6 +1206,9 @@ function buildAdminAlertText(params: {
     preview = `${preview.slice(0, 217)}...`;
   }
 
+  if (params.channel === 'website') {
+    return `[Website Chat] New text arrived from ${senderLabel}:\n"${preview}"`;
+  }
   return `New text arrived from ${senderLabel}:\n"${preview}"`;
 }
 
@@ -1198,11 +1218,17 @@ async function notifyAdminOfNewMessage(params: {
   text: string;
   mediaKind?: string;
   attachmentName?: string;
+  channel?: 'whatsapp' | 'website';
+  visitorEmail?: string;
+  visitorPhone?: string;
   forceEvenIfSameNumber?: boolean;
 }): Promise<NonNullable<AdminNotificationSettings['lastAttempt']>> {
   const settings = store.adminNotification;
   const targetPhone = settings.phone.replace(/\D/g, '');
-  const senderPhone = params.fromPhone.replace(/\D/g, '') || params.fromPhone;
+  const senderPhone =
+    params.channel === 'website'
+      ? params.visitorPhone?.replace(/\D/g, '') || params.fromPhone
+      : params.fromPhone.replace(/\D/g, '') || params.fromPhone;
   const senderName = params.contactName?.trim() || senderPhone;
   const at = formatTimestamp();
 
@@ -1221,7 +1247,11 @@ async function notifyAdminOfNewMessage(params: {
   }
 
   // Prevent alert loop when the admin alert number itself texts the business bot
-  if (!params.forceEvenIfSameNumber && senderPhone === targetPhone) {
+  if (
+    !params.forceEvenIfSameNumber &&
+    params.channel !== 'website' &&
+    senderPhone === targetPhone
+  ) {
     const result: NonNullable<AdminNotificationSettings['lastAttempt']> = {
       at,
       status: 'skipped_same_number',
@@ -1461,7 +1491,10 @@ async function generateAndSendConversationAiReply(
       }
     );
 
-    const delivery = await sendWhatsAppTextMessage(phone, aiResult.reply);
+    const delivery =
+      existing.channel === 'website'
+        ? { status: 'delivered' as const, waMessageId: undefined, error: undefined }
+        : await sendWhatsAppTextMessage(phone, aiResult.reply);
 
     const replyMessage: LiveConversation['messages'][number] = {
       id: `ai-${Date.now()}`,
@@ -1489,12 +1522,19 @@ async function generateAndSendConversationAiReply(
       const newTicket: EscalationTicket = {
         id: `ESC-${String(store.tickets.length + 1).padStart(3, '0')}`,
         createdAt: formatTimestamp(),
-        clientPhone: phone,
+        clientPhone:
+          existing.channel === 'website'
+            ? existing.visitorPhone || existing.visitorEmail || phone
+            : phone,
         clientName: existing.contactName,
         clientSummary:
           fallbackSourceText ||
           lastUserMsg?.attachmentName ||
-          (lastUserMsg?.mediaKind ? `[${lastUserMsg.mediaKind}]` : 'WhatsApp inquiry'),
+          (lastUserMsg?.mediaKind
+            ? `[${lastUserMsg.mediaKind}]`
+            : existing.channel === 'website'
+            ? 'Website chat inquiry'
+            : 'WhatsApp inquiry'),
         reason: existing.handoffReason,
         language: existing.leadProfile?.language || 'English',
         status: 'Pending',
@@ -1523,8 +1563,10 @@ async function generateAndSendConversationAiReply(
       existing.leadProfile,
       lastHasMedia
     );
-    // Still dispatch fallback reply to real external numbers; keep Gemini error separate from Meta delivery status
-    const delivery = await sendWhatsAppTextMessage(phone, fallbackReply);
+    const delivery =
+      existing.channel === 'website'
+        ? { status: 'delivered' as const, waMessageId: undefined, error: undefined }
+        : await sendWhatsAppTextMessage(phone, fallbackReply);
     const fallbackMessage: LiveConversation['messages'][number] = {
       id: `fallback-${Date.now()}`,
       waMessageId: delivery.waMessageId,
@@ -1904,6 +1946,7 @@ function buildWhatsAppStatus(): WhatsAppConnectionStatus {
     lastVerification: effectiveVerification,
     recentWebhookEvents: store.webhookLogs || [],
     adminNotification: store.adminNotification,
+    allowedWidgetOrigins: getConfiguredWidgetOrigins(),
   };
 }
 
@@ -2044,22 +2087,36 @@ app.get('/api/whatsapp/events', (req, res) => {
   });
 });
 
-// Send manual human coordinator reply to a WhatsApp client
+// Helper to resolve either a website session ID (web-...) or normalized WhatsApp phone
+function findConversationById(rawId?: string): LiveConversation | undefined {
+  if (!rawId) return undefined;
+  const trimmed = rawId.trim();
+  if (!trimmed) return undefined;
+  if (store.conversations[trimmed]) return store.conversations[trimmed];
+  const digits = trimmed.replace(/\D/g, '');
+  if (digits && store.conversations[digits]) return store.conversations[digits];
+  return undefined;
+}
+
+// Send manual human coordinator reply to either a WhatsApp or Website chat client
 app.post('/api/whatsapp/reply', async (req, res) => {
   const { phone, text } = req.body as { phone?: string; text?: string };
-  const normalizedPhone = phone?.replace(/\D/g, '') || '';
-  if (!normalizedPhone || !text?.trim()) {
-    res.status(400).json({ error: 'Phone number and message text are required.' });
+  if (!phone?.trim() || !text?.trim()) {
+    res.status(400).json({ error: 'Conversation ID and message text are required.' });
     return;
   }
 
-  const conv = store.conversations[normalizedPhone] || store.conversations[phone || ''];
+  const conv = findConversationById(phone);
   if (!conv) {
     res.status(404).json({ error: 'Conversation not found.' });
     return;
   }
 
-  const delivery = await sendWhatsAppTextMessage(conv.phone, text.trim());
+  const delivery =
+    conv.channel === 'website'
+      ? { status: 'delivered' as const, waMessageId: undefined, error: undefined }
+      : await sendWhatsAppTextMessage(conv.phone, text.trim());
+
   conv.messages.push({
     id: `human-${Date.now()}`,
     waMessageId: delivery.waMessageId,
@@ -2075,7 +2132,7 @@ app.post('/api/whatsapp/reply', async (req, res) => {
   res.json({ conversation: conv, delivery });
 });
 
-// Serve saved incoming WhatsApp media securely from DATA_DIR/media
+// Serve saved incoming WhatsApp / Website media securely from DATA_DIR/media
 app.get('/api/whatsapp/media/:fileName', (req, res) => {
   const rawName = req.params.fileName || '';
   if (!/^[a-zA-Z0-9._-]+$/.test(rawName)) {
@@ -2101,6 +2158,7 @@ app.get('/api/whatsapp/media/:fileName', (req, res) => {
     mime === 'application/pdf';
 
   res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
   res.setHeader('Content-Type', mime);
   res.setHeader(
     'Content-Disposition',
@@ -2112,12 +2170,11 @@ app.get('/api/whatsapp/media/:fileName', (req, res) => {
 // Pause or resume AI auto-replies for a conversation
 app.post('/api/whatsapp/toggle-ai', (req, res) => {
   const { phone, aiPaused } = req.body as { phone?: string; aiPaused?: boolean };
-  const normalizedPhone = phone?.replace(/\D/g, '') || '';
-  if (!normalizedPhone || typeof aiPaused !== 'boolean') {
-    res.status(400).json({ error: 'Phone and aiPaused boolean are required.' });
+  if (!phone?.trim() || typeof aiPaused !== 'boolean') {
+    res.status(400).json({ error: 'Conversation ID and aiPaused boolean are required.' });
     return;
   }
-  const conv = store.conversations[normalizedPhone] || store.conversations[phone || ''];
+  const conv = findConversationById(phone);
   if (!conv) {
     res.status(404).json({ error: 'Conversation not found.' });
     return;
@@ -2133,9 +2190,7 @@ app.post('/api/whatsapp/toggle-ai', (req, res) => {
 
 // Save or clear per-chat custom Gemini instructions for a specific student/conversation
 app.put('/api/whatsapp/conversations/:phone/instructions', (req, res) => {
-  const rawPhone = req.params.phone || '';
-  const normalizedPhone = rawPhone.replace(/\D/g, '') || rawPhone;
-  const conv = store.conversations[normalizedPhone] || store.conversations[rawPhone];
+  const conv = findConversationById(req.params.phone);
   if (!conv) {
     res.status(404).json({ error: 'Conversation not found.' });
     return;
@@ -2161,11 +2216,9 @@ app.put('/api/whatsapp/conversations/:phone/instructions', (req, res) => {
   res.json({ conversation: conv });
 });
 
-// Immediately generate and send a proactive WhatsApp follow-up using this chat's Gemini instructions
+// Immediately generate and send a proactive follow-up using this chat's Gemini instructions
 app.post('/api/whatsapp/conversations/:phone/ai-followup', async (req, res) => {
-  const rawPhone = req.params.phone || '';
-  const normalizedPhone = rawPhone.replace(/\D/g, '') || rawPhone;
-  const conv = store.conversations[normalizedPhone] || store.conversations[rawPhone];
+  const conv = findConversationById(req.params.phone);
   if (!conv) {
     res.status(404).json({ error: 'Conversation not found.' });
     return;
@@ -2202,6 +2255,438 @@ app.post('/api/whatsapp/conversations/:phone/ai-followup', async (req, res) => {
       err instanceof Error ? err.message : 'Unable to generate AI follow-up right now.';
     res.status(status).json({ error: message });
   }
+});
+
+// ============================================================================
+// Embeddable Website Chat Widget (/widget.js) & Secured /api/webchat/* Routes
+// ============================================================================
+
+const DEFAULT_WIDGET_ORIGINS = [
+  'https://university-tutors.com',
+  'https://www.university-tutors.com',
+];
+
+function getConfiguredWidgetOrigins(): string[] {
+  const raw = cleanEnvValue(process.env.ALLOWED_WIDGET_ORIGINS);
+  const origins = new Set<string>(DEFAULT_WIDGET_ORIGINS);
+  if (raw) {
+    for (const part of raw.split(',')) {
+      const cleaned = part.trim().replace(/\/+$/, '');
+      if (/^https?:\/\/[^/\s]+$/i.test(cleaned)) {
+        origins.add(cleaned.toLowerCase());
+      }
+    }
+  }
+  const appUrl = cleanEnvValue(process.env.APP_URL);
+  if (appUrl) {
+    try {
+      origins.add(new URL(appUrl).origin.toLowerCase());
+    } catch {
+      // Ignore malformed APP_URL
+    }
+  }
+  return Array.from(origins);
+}
+
+function getRequestOrigin(req: Request): string {
+  const proto = (req.header('x-forwarded-proto') || req.protocol || 'http').split(',')[0].trim();
+  const host = (req.header('x-forwarded-host') || req.header('host') || '').split(',')[0].trim();
+  return host ? `${proto}://${host}` : '';
+}
+
+function isAllowedWidgetOrigin(origin: string | undefined, req: Request): boolean {
+  if (!origin) return true; // Same-origin or direct non-browser calls
+  const normalized = origin.trim().replace(/\/+$/, '').toLowerCase();
+  const selfOrigin = getRequestOrigin(req).toLowerCase();
+  if (selfOrigin && normalized === selfOrigin) return true;
+  return getConfiguredWidgetOrigins().includes(normalized);
+}
+
+const webchatRateBuckets = new Map<string, number[]>();
+const WEBCHAT_RATE_WINDOW_MS = 60_000;
+const WEBCHAT_RATE_MAX = 40;
+
+function checkWebchatRateLimit(req: Request): boolean {
+  const ip =
+    (req.header('x-forwarded-for') || req.socket.remoteAddress || 'unknown')
+      .split(',')[0]
+      .trim();
+  const now = Date.now();
+  const recent = (webchatRateBuckets.get(ip) || []).filter(
+    (ts) => now - ts < WEBCHAT_RATE_WINDOW_MS
+  );
+  if (recent.length >= WEBCHAT_RATE_MAX) {
+    webchatRateBuckets.set(ip, recent);
+    return false;
+  }
+  recent.push(now);
+  webchatRateBuckets.set(ip, recent);
+  if (webchatRateBuckets.size > 1000) {
+    const firstKey = webchatRateBuckets.keys().next().value;
+    if (firstKey) webchatRateBuckets.delete(firstKey);
+  }
+  return true;
+}
+
+function applyWebchatCors(req: Request, res: Response): boolean {
+  const origin = req.header('origin');
+  if (origin) {
+    if (!isAllowedWidgetOrigin(origin, req)) {
+      res.status(403).json({ error: 'Origin not allowed for website chat widget.' });
+      return false;
+    }
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  }
+  return true;
+}
+
+function verifyWebchatSessionToken(sessionId: string, req: Request): boolean {
+  const expected = store.webchatTokens[sessionId];
+  if (!expected) return false;
+  const authHeader = req.header('authorization') || '';
+  const match = /^Bearer\s+(.+)$/i.exec(authHeader.trim());
+  const provided = match?.[1]?.trim() || '';
+  if (!provided) return false;
+  const a = Buffer.from(provided);
+  const b = Buffer.from(expected);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+function sanitizeWebchatPageUrl(raw?: unknown): string | undefined {
+  if (typeof raw !== 'string' || !raw.trim()) return undefined;
+  try {
+    const parsed = new URL(raw.trim().slice(0, 400));
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+  } catch {
+    // Ignore invalid URL
+  }
+  return undefined;
+}
+
+function toPublicWebchatConversation(conv: LiveConversation) {
+  return {
+    sessionId: conv.phone,
+    contactName: conv.contactName,
+    messages: conv.messages.map((m) => ({
+      id: m.id,
+      role: m.role,
+      text: m.text,
+      timestamp: m.timestamp,
+      mediaUrl: m.mediaUrl,
+      mediaKind: m.mediaKind,
+      attachmentName: m.attachmentName,
+    })),
+  };
+}
+
+const ALLOWED_WEBCHAT_UPLOAD_MIMES = new Set([
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'application/pdf',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'text/plain',
+]);
+
+// Serve self-contained Shadow-DOM chat widget script for university-tutors.com
+app.get('/widget.js', (req, res) => {
+  const studioOrigin = getRequestOrigin(req) || cleanEnvValue(process.env.APP_URL);
+  const js = buildEmbeddableWidgetScript({
+    brandName: store.config.businessName || 'University-Tutors',
+    agentName: store.config.agentName || 'Sara',
+    studioOrigin,
+  });
+  res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=300');
+  res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+  res.send(js);
+});
+
+app.options('/api/webchat/*', (req, res) => {
+  if (!applyWebchatCors(req, res)) return;
+  res.sendStatus(204);
+});
+
+// Create a new authenticated website visitor chat session
+app.post('/api/webchat/session', (req, res) => {
+  if (!applyWebchatCors(req, res)) return;
+  if (!checkWebchatRateLimit(req)) {
+    res.status(429).json({ error: 'Too many requests. Please wait a moment.' });
+    return;
+  }
+
+  const body = (req.body || {}) as {
+    name?: unknown;
+    email?: unknown;
+    visitorPhone?: unknown;
+    pageUrl?: unknown;
+  };
+  const sessionId = `web-${crypto.randomBytes(8).toString('hex')}`;
+  const sessionToken = crypto.randomBytes(24).toString('hex');
+
+  const contactName =
+    typeof body.name === 'string' && body.name.trim()
+      ? body.name.trim().slice(0, 80)
+      : `Website Visitor #${sessionId.slice(-4).toUpperCase()}`;
+  const visitorEmail =
+    typeof body.email === 'string' && body.email.trim()
+      ? body.email.trim().slice(0, 120)
+      : undefined;
+  const visitorPhone =
+    typeof body.visitorPhone === 'string' && body.visitorPhone.trim()
+      ? body.visitorPhone.trim().slice(0, 30)
+      : undefined;
+  const pageUrl = sanitizeWebchatPageUrl(body.pageUrl);
+
+  const conv: LiveConversation = {
+    phone: sessionId,
+    channel: 'website',
+    contactName,
+    visitorEmail,
+    visitorPhone,
+    pageUrl,
+    lastActiveAt: new Date().toISOString(),
+    aiPaused: false,
+    handoffReason: null,
+    leadProfile: {
+      subject: null,
+      academicLevel: null,
+      goalTimeline: null,
+      language: 'English',
+      qualificationComplete: false,
+    },
+    messages: [],
+  };
+
+  store.conversations[sessionId] = conv;
+  store.webchatTokens[sessionId] = sessionToken;
+  persistStore();
+
+  res.status(201).json({
+    sessionId,
+    sessionToken,
+    conversation: toPublicWebchatConversation(conv),
+  });
+});
+
+// Poll current messages for an authenticated website chat session
+app.get('/api/webchat/session/:sessionId', (req, res) => {
+  if (!applyWebchatCors(req, res)) return;
+  const sessionId = (req.params.sessionId || '').trim();
+  if (!/^web-[a-f0-9]{16}$/.test(sessionId)) {
+    res.status(400).json({ error: 'Invalid session ID.' });
+    return;
+  }
+  if (!verifyWebchatSessionToken(sessionId, req)) {
+    res.status(401).json({ error: 'Unauthorized chat session.' });
+    return;
+  }
+  const conv = store.conversations[sessionId];
+  if (!conv || conv.channel !== 'website') {
+    res.status(404).json({ error: 'Chat session not found.' });
+    return;
+  }
+  res.json({ conversation: toPublicWebchatConversation(conv) });
+});
+
+// Receive a visitor message from university-tutors.com widget and reply via Sara AI
+app.post('/api/webchat/messages', async (req, res) => {
+  if (!applyWebchatCors(req, res)) return;
+  if (!checkWebchatRateLimit(req)) {
+    res.status(429).json({ error: 'Too many messages. Please wait a moment.' });
+    return;
+  }
+
+  const body = (req.body || {}) as {
+    sessionId?: unknown;
+    text?: unknown;
+    name?: unknown;
+    email?: unknown;
+    visitorPhone?: unknown;
+    pageUrl?: unknown;
+    attachment?: {
+      name?: unknown;
+      mimeType?: unknown;
+      base64Data?: unknown;
+    };
+  };
+
+  const sessionId = typeof body.sessionId === 'string' ? body.sessionId.trim() : '';
+  if (!/^web-[a-f0-9]{16}$/.test(sessionId)) {
+    res.status(400).json({ error: 'Invalid session ID.' });
+    return;
+  }
+  if (!verifyWebchatSessionToken(sessionId, req)) {
+    res.status(401).json({ error: 'Unauthorized chat session.' });
+    return;
+  }
+
+  const conv = store.conversations[sessionId];
+  if (!conv || conv.channel !== 'website') {
+    res.status(404).json({ error: 'Chat session not found.' });
+    return;
+  }
+
+  const text = typeof body.text === 'string' ? body.text.trim().slice(0, 3000) : '';
+  const rawAtt = body.attachment;
+  const hasAttachment = Boolean(
+    rawAtt &&
+      typeof rawAtt.base64Data === 'string' &&
+      rawAtt.base64Data.length > 0 &&
+      typeof rawAtt.mimeType === 'string'
+  );
+
+  if (!text && !hasAttachment) {
+    res.status(400).json({ error: 'Message text or attachment is required.' });
+    return;
+  }
+
+  if (typeof body.name === 'string' && body.name.trim()) {
+    conv.contactName = body.name.trim().slice(0, 80);
+  }
+  if (typeof body.email === 'string' && body.email.trim()) {
+    conv.visitorEmail = body.email.trim().slice(0, 120);
+  }
+  if (typeof body.visitorPhone === 'string' && body.visitorPhone.trim()) {
+    conv.visitorPhone = body.visitorPhone.trim().slice(0, 30);
+  }
+  const safePageUrl = sanitizeWebchatPageUrl(body.pageUrl);
+  if (safePageUrl) {
+    conv.pageUrl = safePageUrl;
+  }
+
+  const messageId = `webmsg-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+  let normalizedAttachment: IncomingWhatsAppParams['attachment'];
+  let mediaUrl: string | undefined;
+  let mediaMimeType: string | undefined;
+  let mediaKind: IncomingWhatsAppParams['mediaKind'];
+
+  if (hasAttachment && rawAtt && typeof rawAtt.base64Data === 'string' && typeof rawAtt.mimeType === 'string') {
+    const cleanMime = normalizeMimeType(rawAtt.mimeType);
+    if (!ALLOWED_WEBCHAT_UPLOAD_MIMES.has(cleanMime)) {
+      res.status(400).json({
+        error: 'Unsupported file type. Please upload JPG, PNG, WebP, GIF, PDF, DOCX, or TXT.',
+      });
+      return;
+    }
+    if (rawAtt.base64Data.length > 11 * 1024 * 1024) {
+      res.status(413).json({ error: 'Uploaded file exceeds the 8 MB limit.' });
+      return;
+    }
+    const attName =
+      typeof rawAtt.name === 'string' && rawAtt.name.trim()
+        ? rawAtt.name.trim().slice(0, 120)
+        : 'website-upload';
+    normalizedAttachment = {
+      name: attName,
+      mimeType: cleanMime,
+      base64Data: rawAtt.base64Data,
+    };
+    mediaKind = cleanMime.startsWith('image/') ? 'image' : 'document';
+    const saved = saveIncomingMediaToDisk(messageId, cleanMime, rawAtt.base64Data, attName);
+    if (saved) {
+      mediaUrl = saved.mediaUrl;
+      mediaMimeType = saved.mediaMimeType;
+    }
+  }
+
+  conv.messages.push({
+    id: messageId,
+    role: 'user',
+    text: text || (mediaUrl ? '' : normalizedAttachment ? `[Uploaded file: ${normalizedAttachment.name}]` : ''),
+    timestamp: formatTimestamp(),
+    attachmentName: normalizedAttachment?.name,
+    mediaUrl,
+    mediaMimeType,
+    mediaKind,
+  });
+  conv.lastActiveAt = new Date().toISOString();
+  store.conversations[sessionId] = conv;
+  persistStore();
+  broadcastSnapshot();
+
+  // Notify coordinator WhatsApp alert number (+923229524271) on new website message
+  if (store.adminNotification?.enabled) {
+    void notifyAdminOfNewMessage({
+      fromPhone: sessionId,
+      contactName: conv.contactName,
+      text,
+      mediaKind,
+      attachmentName: normalizedAttachment?.name,
+      channel: 'website',
+      visitorEmail: conv.visitorEmail,
+      visitorPhone: conv.visitorPhone,
+    }).catch((err) => {
+      console.warn('[Website chat admin alert error]', err);
+    });
+  }
+
+  if (!conv.aiPaused) {
+    await generateAndSendConversationAiReply(sessionId, {
+      latestAttachment: normalizedAttachment,
+    });
+  }
+
+  res.json({ conversation: toPublicWebchatConversation(store.conversations[sessionId]) });
+});
+
+// Simulate a website visitor chat message from inside Coordinator Studio
+app.post('/api/webchat/test-incoming', async (req, res) => {
+  const { name, email, visitorPhone, pageUrl, text } = req.body as {
+    name?: string;
+    email?: string;
+    visitorPhone?: string;
+    pageUrl?: string;
+    text?: string;
+  };
+  if (!text?.trim()) {
+    res.status(400).json({ error: 'Test website message text is required.' });
+    return;
+  }
+
+  const sessionId = `web-${crypto.randomBytes(8).toString('hex')}`;
+  const sessionToken = crypto.randomBytes(24).toString('hex');
+  const conv: LiveConversation = {
+    phone: sessionId,
+    channel: 'website',
+    contactName: name?.trim().slice(0, 80) || 'Website Student',
+    visitorEmail: email?.trim().slice(0, 120) || undefined,
+    visitorPhone: visitorPhone?.trim().slice(0, 30) || undefined,
+    pageUrl: sanitizeWebchatPageUrl(pageUrl) || 'https://university-tutors.com/',
+    lastActiveAt: new Date().toISOString(),
+    aiPaused: false,
+    handoffReason: null,
+    leadProfile: {
+      subject: null,
+      academicLevel: null,
+      goalTimeline: null,
+      language: 'English',
+      qualificationComplete: false,
+    },
+    messages: [
+      {
+        id: `webmsg-${Date.now()}`,
+        role: 'user',
+        text: text.trim().slice(0, 3000),
+        timestamp: formatTimestamp(),
+      },
+    ],
+  };
+
+  store.conversations[sessionId] = conv;
+  store.webchatTokens[sessionId] = sessionToken;
+  persistStore();
+  broadcastSnapshot();
+
+  await generateAndSendConversationAiReply(sessionId);
+  res.json({ ok: true, conversation: store.conversations[sessionId] });
 });
 
 // Toggle escalation ticket status

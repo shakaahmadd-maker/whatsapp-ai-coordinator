@@ -98,7 +98,11 @@ export interface LiveConversationMessage {
 
 export interface LiveConversation {
   phone: string;
+  channel?: 'whatsapp' | 'website';
   contactName: string;
+  visitorEmail?: string;
+  visitorPhone?: string;
+  pageUrl?: string;
   lastActiveAt: string;
   aiPaused: boolean;
   handoffReason: string | null;
@@ -165,6 +169,7 @@ export interface WhatsAppConnectionStatus {
   lastVerification: WhatsAppVerifyResult | null;
   recentWebhookEvents?: WebhookTrafficEntry[];
   adminNotification?: AdminNotificationSettings;
+  allowedWidgetOrigins?: string[];
 }
 
 export interface ChatApiRequest {
