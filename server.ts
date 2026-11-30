@@ -2,6 +2,7 @@ import 'dotenv/config';
 import { execFile } from 'child_process';
 import crypto from 'crypto';
 import fs from 'fs';
+import http from 'http';
 import path from 'path';
 import { promisify } from 'util';
 import zlib from 'zlib';
@@ -3932,9 +3933,14 @@ async function startServer() {
     res.status(404).json({ error: 'API route not found.' });
   });
 
+  const httpServer = http.createServer(app);
+
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        ws: { server: httpServer },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -3946,7 +3952,7 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(
       `Server listening on http://0.0.0.0:${PORT} (NODE_ENV=${process.env.NODE_ENV || 'development'}, DATA_DIR=${DATA_DIR})`
     );

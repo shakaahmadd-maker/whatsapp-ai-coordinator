@@ -279,9 +279,11 @@ export function buildEmbeddableWidgetScript(defaults: WidgetScriptDefaults): str
   style.textContent = [
     '*, *::before, *::after { box-sizing: border-box; }',
     '.ut-wrap { display: flex; flex-direction: column; align-items: flex-end; gap: 12px; font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #0F172A; }',
-    '.ut-launcher { display: inline-flex; align-items: center; gap: 10px; height: 54px; padding: 0 20px; border: none; border-radius: 999px; background: #075E54; color: #FFFFFF; font-size: 14px; font-weight: 600; cursor: pointer; box-shadow: 0 10px 28px rgba(7, 94, 84, 0.32); transition: transform 0.16s ease, background 0.16s ease; }',
-    '.ut-launcher:hover { background: #064E46; transform: translateY(-1px); }',
-    '.ut-launcher-dot { width: 9px; height: 9px; border-radius: 999px; background: #25D366; box-shadow: 0 0 0 3px rgba(37, 211, 102, 0.28); }',
+    '.ut-launcher { display: inline-flex; align-items: center; gap: 10px; height: 54px; padding: 0 20px 0 11px; border: none; border-radius: 999px; background: linear-gradient(135deg, #075E54 0%, #0B7A6C 100%); color: #FFFFFF; font-size: 14px; font-weight: 600; cursor: pointer; box-shadow: 0 10px 28px rgba(7, 94, 84, 0.34); transition: transform 0.16s ease, box-shadow 0.16s ease, filter 0.16s ease; }',
+    '.ut-launcher:hover { filter: brightness(1.06); transform: translateY(-1px); box-shadow: 0 12px 32px rgba(7, 94, 84, 0.42); }',
+    '.ut-launcher-icon-wrap { position: relative; width: 34px; height: 34px; border-radius: 999px; background: rgba(255, 255, 255, 0.16); display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }',
+    '.ut-launcher-icon { width: 19px; height: 19px; display: block; }',
+    '.ut-launcher-dot { position: absolute; top: 0; right: 0; width: 10px; height: 10px; border-radius: 999px; background: #25D366; border: 2px solid #08685D; box-shadow: 0 0 0 2px rgba(37, 211, 102, 0.25); }',
     '.ut-panel { width: 370px; max-width: calc(100vw - 24px); height: 540px; max-height: calc(100vh - 96px); background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 16px; box-shadow: 0 18px 48px rgba(15, 23, 42, 0.22); display: none; flex-direction: column; overflow: hidden; }',
     '.ut-panel.open { display: flex; }',
     '.ut-header { background: #075E54; color: #FFFFFF; padding: 14px 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-shrink: 0; }',
@@ -296,6 +298,8 @@ export function buildEmbeddableWidgetScript(defaults: WidgetScriptDefaults): str
     '.ut-gate.show { display: flex; }',
     '.ut-gate-card { background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 14px; padding: 16px; display: flex; flex-direction: column; gap: 12px; }',
     '.ut-gate-title { margin: 0; font-size: 15px; font-weight: 700; color: #0F172A; }',
+    '.ut-gate-note { display: flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 600; color: #065F46; background: #ECFDF5; border: 1px solid #A7F3D0; border-radius: 8px; padding: 7px 10px; line-height: 1.35; }',
+    '.ut-gate-note-dot { width: 7px; height: 7px; border-radius: 999px; background: #10B981; flex-shrink: 0; }',
     '.ut-gate-desc { margin: 0; font-size: 12px; line-height: 1.5; color: #475569; }',
     '.ut-field { display: flex; flex-direction: column; gap: 4px; }',
     '.ut-label { font-size: 11px; font-weight: 600; color: #334155; }',
@@ -395,6 +399,15 @@ export function buildEmbeddableWidgetScript(defaults: WidgetScriptDefaults): str
   gateTitle.className = 'ut-gate-title';
   gateTitle.textContent = 'Start a chat with ' + AGENT_NAME;
 
+  var gateNote = document.createElement('div');
+  gateNote.className = 'ut-gate-note';
+  var gateNoteDot = document.createElement('span');
+  gateNoteDot.className = 'ut-gate-note-dot';
+  var gateNoteText = document.createElement('span');
+  gateNoteText.textContent = 'Instant chat with a real support person — no waiting.';
+  gateNote.appendChild(gateNoteDot);
+  gateNote.appendChild(gateNoteText);
+
   var gateDesc = document.createElement('p');
   gateDesc.className = 'ut-gate-desc';
   gateDesc.textContent = 'Enter your email so our academic coordinator can send your tutor quote and follow up if you close the page.';
@@ -431,7 +444,7 @@ export function buildEmbeddableWidgetScript(defaults: WidgetScriptDefaults): str
   phoneLabel.textContent = 'WhatsApp Number (optional)';
   var phoneInput = document.createElement('input');
   phoneInput.type = 'tel';
-  phoneInput.placeholder = '+1 / +92...';
+  phoneInput.placeholder = 'Enter WhatsApp number';
   phoneInput.value = visitorInfo.phone;
   phoneField.appendChild(phoneLabel);
   phoneField.appendChild(phoneInput);
@@ -445,6 +458,7 @@ export function buildEmbeddableWidgetScript(defaults: WidgetScriptDefaults): str
   gateBtn.textContent = 'Start Chat';
 
   gateCard.appendChild(gateTitle);
+  gateCard.appendChild(gateNote);
   gateCard.appendChild(gateDesc);
   gateCard.appendChild(emailField);
   gateCard.appendChild(nameField);
@@ -512,11 +526,44 @@ export function buildEmbeddableWidgetScript(defaults: WidgetScriptDefaults): str
   var launcher = document.createElement('button');
   launcher.type = 'button';
   launcher.className = 'ut-launcher';
+  launcher.setAttribute('aria-label', 'Chat with ' + AGENT_NAME);
+
+  var iconWrap = document.createElement('span');
+  iconWrap.className = 'ut-launcher-icon-wrap';
+
+  var svgNs = 'http://www.w3.org/2000/svg';
+  var chatSvg = document.createElementNS(svgNs, 'svg');
+  chatSvg.setAttribute('class', 'ut-launcher-icon');
+  chatSvg.setAttribute('viewBox', '0 0 24 24');
+  chatSvg.setAttribute('fill', 'none');
+  chatSvg.setAttribute('aria-hidden', 'true');
+
+  var bubblePath = document.createElementNS(svgNs, 'path');
+  bubblePath.setAttribute(
+    'd',
+    'M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z'
+  );
+  bubblePath.setAttribute('fill', '#FFFFFF');
+  chatSvg.appendChild(bubblePath);
+
+  var dotCoords = [8.7, 12, 15.3];
+  for (var di = 0; di < dotCoords.length; di++) {
+    var msgDot = document.createElementNS(svgNs, 'circle');
+    msgDot.setAttribute('cx', String(dotCoords[di]));
+    msgDot.setAttribute('cy', '11.8');
+    msgDot.setAttribute('r', '1.15');
+    msgDot.setAttribute('fill', '#075E54');
+    chatSvg.appendChild(msgDot);
+  }
+
   var dot = document.createElement('span');
   dot.className = 'ut-launcher-dot';
+  iconWrap.appendChild(chatSvg);
+  iconWrap.appendChild(dot);
+
   var launcherLabel = document.createElement('span');
   launcherLabel.textContent = 'Chat with ' + AGENT_NAME;
-  launcher.appendChild(dot);
+  launcher.appendChild(iconWrap);
   launcher.appendChild(launcherLabel);
 
   wrap.appendChild(panel);
