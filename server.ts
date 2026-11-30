@@ -537,10 +537,25 @@ function buildSmartFallbackReply(
       lower
     );
 
-  if (lead?.qualificationComplete) {
-    return isRomanUrdu
-      ? 'Hamara specialist abhi review kar raha hai, jald update dungi.'
-      : 'Our specialist is still reviewing your details and will update you shortly.';
+  if (lead?.qualificationComplete || hasMedia) {
+    return `Please wait for 3 to 5 minutes, I will get back shortly. If you are genuinely looking for support please let us know.
+
+Create your account on our official portal today:
+
+👉 *https://university-tutors.com/auth*
+
+┌─────────────────────────────┐
+│  *PORTAL SERVICES:*          │
+│  ✔ Create Requests Instantly │
+│  ✔ Submit Your Tasks Easily  │
+│  ✔ Track Your Task Live      │
+│  ✔ Talk With Tutor Anytime   │
+└─────────────────────────────┘
+
+🔒 *100% Secure & Confidential Platform*
+
+💬 *Chat with Sara on WhatsApp:*
+Reply directly to this chat anytime to get started!`;
   }
 
   if (lead?.subject && !lead?.goalTimeline) {
