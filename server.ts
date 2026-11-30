@@ -686,8 +686,8 @@ async function generateAgentReply(
 ): Promise<ChatApiResponse> {
   const ai = getGeminiClient();
 
-  // Keep context window strictly to the last 6 messages to minimize token usage
-  const recentMessages = messages.slice(-6);
+  // Keep context window to the last 12 messages for full conversation memory
+  const recentMessages = messages.slice(-12);
   const cleanedChatInstructions = options?.chatInstructions?.trim().slice(0, 2000) || '';
 
   const perChatSection = cleanedChatInstructions
