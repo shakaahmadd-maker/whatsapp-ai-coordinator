@@ -538,7 +538,7 @@ function buildSmartFallbackReply(
     );
 
   if (lead?.qualificationComplete || hasMedia) {
-    return `Please wait for 3 to 5 minutes, I will get back shortly. If you are genuinely looking for support please let us know.
+    return `Please wait for 1 minute, I will get back shortly. If you are genuinely looking for support please let us know.
 
 Create your account on our official portal today:
 
