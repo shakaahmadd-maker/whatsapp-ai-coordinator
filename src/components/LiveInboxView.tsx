@@ -31,6 +31,8 @@ import {
   Mic,
   Square,
   Trash2,
+  Maximize2,
+  Minimize2,
 } from 'lucide-react';
 import type {
   LiveConversation,
@@ -170,6 +172,7 @@ export const LiveInboxView: React.FC<LiveInboxViewProps> = ({
   onNavigateSetup,
   onMobileThreadOpenChange,
 }) => {
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const [selectedPhone, setSelectedPhone] = useState<string | null>(
     focusedPhone ?? conversations[0]?.phone ?? null
   );
@@ -707,7 +710,7 @@ export const LiveInboxView: React.FC<LiveInboxViewProps> = ({
   }
 
   return (
-    <>
+    <div className={isFullscreen ? "fixed inset-0 z-50 bg-[#F8FAFC] p-3 md:p-6 flex flex-col overflow-y-auto" : ""}>
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left Column: Active WhatsApp Threads + Simulate Incoming Tool */}
         <div
@@ -725,6 +728,15 @@ export const LiveInboxView: React.FC<LiveInboxViewProps> = ({
               </span>
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setIsFullscreen(!isFullscreen)}
+                className="p-1.5 text-slate-600 hover:bg-slate-100 rounded-lg border border-slate-200 transition"
+                title={isFullscreen ? "Exit Fullscreen" : "Expand to Fullscreen"}
+                aria-label={isFullscreen ? "Exit Fullscreen" : "Expand to Fullscreen"}
+              >
+                {isFullscreen ? <Minimize2 className="w-4 h-4 text-[#075E54]" /> : <Maximize2 className="w-4 h-4 text-[#075E54]" />}
+              </button>
               <button
                 type="button"
                 onClick={() => void handleExportCsv()}
@@ -1664,6 +1676,6 @@ export const LiveInboxView: React.FC<LiveInboxViewProps> = ({
           </div>
         </div>
       )}
-    </>
+    </div>
   );
 };

@@ -9,6 +9,8 @@ import {
   AlertTriangle,
   ArrowUpRight,
   Image as ImageIcon,
+  Maximize2,
+  Minimize2,
 } from 'lucide-react';
 import type {
   ChatAttachment,
@@ -141,6 +143,8 @@ export const SimulatorView: React.FC<SimulatorViewProps> = ({
     await onSendMessage(prompt);
   };
 
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
   const initials = config.agentName
     .split(' ')
     .map((p) => p[0])
@@ -149,10 +153,10 @@ export const SimulatorView: React.FC<SimulatorViewProps> = ({
     .toUpperCase();
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+    <div className={isFullscreen ? "fixed inset-0 z-50 bg-[#F8FAFC] p-3 md:p-6 flex flex-col overflow-y-auto" : "grid grid-cols-1 lg:grid-cols-12 gap-6 items-start"}>
       {/* Left Column: WhatsApp Live Simulator */}
       <div className="lg:col-span-7 flex flex-col gap-4">
-        <div className="bg-white border border-slate-200 rounded-2xl lg:rounded-xl overflow-hidden flex flex-col h-[calc(100dvh-205px)] min-h-[460px] lg:h-[640px]">
+        <div className={`bg-white border border-slate-200 rounded-2xl lg:rounded-xl overflow-hidden flex flex-col ${isFullscreen ? "h-[85vh]" : "h-[calc(100dvh-205px)] min-h-[460px] lg:h-[640px]"}`}>
           {/* WhatsApp Header */}
           <div className="bg-[#075E54] text-white px-3.5 sm:px-4 py-3 flex items-center justify-between gap-2 sm:gap-4 shrink-0">
             <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
@@ -188,19 +192,30 @@ export const SimulatorView: React.FC<SimulatorViewProps> = ({
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={handleAttachSample}
-              disabled={isSending || sampleLoading}
-              className="min-h-[40px] sm:min-h-0 px-3 py-1.5 text-xs font-medium bg-white/10 hover:bg-white/20 text-white rounded-lg transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 disabled:opacity-50"
-              title="Attach sample biology notes photo to test multimodal reading"
-            >
-              <ImageIcon className="w-3.5 h-3.5" />
-              <span className="sm:hidden">{sampleLoading ? '...' : 'Sample'}</span>
-              <span className="hidden sm:inline">
-                {sampleLoading ? 'Loading...' : 'Attach Sample Notes'}
-              </span>
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleAttachSample}
+                disabled={isSending || sampleLoading}
+                className="min-h-[38px] sm:min-h-0 px-3 py-1.5 text-xs font-medium bg-white/10 hover:bg-white/20 text-white rounded-lg transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 disabled:opacity-50"
+                title="Attach sample biology notes photo to test multimodal reading"
+              >
+                <ImageIcon className="w-3.5 h-3.5" />
+                <span className="sm:hidden">{sampleLoading ? '...' : 'Sample'}</span>
+                <span className="hidden sm:inline">
+                  {sampleLoading ? 'Loading...' : 'Attach Sample Notes'}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsFullscreen(!isFullscreen)}
+                className="p-2 text-white hover:bg-white/20 rounded-lg transition"
+                title={isFullscreen ? "Exit Fullscreen" : "Expand to Fullscreen"}
+                aria-label={isFullscreen ? "Exit Fullscreen" : "Expand to Fullscreen"}
+              >
+                {isFullscreen ? <Minimize2 className="w-5 h-5" /> : <Maximize2 className="w-5 h-5" />}
+              </button>
+            </div>
           </div>
 
           {/* Chat Thread */}

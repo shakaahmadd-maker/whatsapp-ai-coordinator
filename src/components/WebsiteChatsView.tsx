@@ -31,6 +31,8 @@ import {
   Mic,
   Square,
   Trash2,
+  Maximize2,
+  Minimize2,
 } from 'lucide-react';
 import type {
   LiveConversation,
@@ -638,8 +640,10 @@ export const WebsiteChatsView: React.FC<WebsiteChatsViewProps> = ({
         .sort((a, b) => (b.lastActiveAt || '').localeCompare(a.lastActiveAt || ''))
     : [];
 
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
   return (
-    <>
+    <div className={isFullscreen ? "fixed inset-0 z-50 bg-[#F8FAFC] p-3 md:p-6 flex flex-col overflow-y-auto" : ""}>
       <div className="space-y-4">
         {/* Collapsible Embed Widget Strip (hidden on mobile while viewing an active thread) */}
         <div
@@ -647,11 +651,12 @@ export const WebsiteChatsView: React.FC<WebsiteChatsViewProps> = ({
             mobilePane === 'thread' && activeConv ? 'hidden lg:block' : 'block'
           }`}
         >
-          <button
-            type="button"
-            onClick={() => setEmbedOpen((v) => !v)}
-            className="w-full min-h-[40px] flex items-center justify-between gap-3 text-left"
-          >
+          <div className="flex items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={() => setEmbedOpen((v) => !v)}
+              className="flex-1 min-h-[40px] flex items-center justify-between gap-3 text-left"
+            >
             <div className="flex items-center gap-2.5 min-w-0">
               <div className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200 flex items-center justify-center shrink-0">
                 <Code2 className="w-4 h-4 text-[#075E54]" />
@@ -671,6 +676,16 @@ export const WebsiteChatsView: React.FC<WebsiteChatsViewProps> = ({
               {embedOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
             </span>
           </button>
+          <button
+            type="button"
+            onClick={() => setIsFullscreen(!isFullscreen)}
+            className="p-2 text-slate-600 hover:bg-slate-100 rounded-lg border border-slate-200 transition shrink-0"
+            title={isFullscreen ? "Exit Fullscreen" : "Expand to Fullscreen"}
+            aria-label={isFullscreen ? "Exit Fullscreen" : "Expand to Fullscreen"}
+          >
+            {isFullscreen ? <Minimize2 className="w-4 h-4 text-[#075E54]" /> : <Maximize2 className="w-4 h-4 text-[#075E54]" />}
+          </button>
+          </div>
 
           {embedOpen && (
             <div className="mt-3.5 pt-3.5 border-t border-slate-100 space-y-2.5">
@@ -1746,6 +1761,6 @@ export const WebsiteChatsView: React.FC<WebsiteChatsViewProps> = ({
           </div>
         </div>
       )}
-    </>
+    </div>
   );
 };

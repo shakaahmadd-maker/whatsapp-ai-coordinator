@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ArrowLeft, CheckCircle2, ChevronRight, Clock, Search } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, ChevronRight, Clock, Search, Maximize2, Minimize2 } from 'lucide-react';
 import type { EscalationTicket } from '../types/agent';
 
 interface EscalationsViewProps {
@@ -17,6 +17,7 @@ export const EscalationsView: React.FC<EscalationsViewProps> = ({
   const [query, setQuery] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(tickets[0]?.id ?? null);
   const [mobilePane, setMobilePane] = useState<'list' | 'detail'>('list');
+  const [isFullscreen, setIsFullscreen] = useState(false);
 
   const filtered = tickets.filter((t) => {
     const matchesStatus = filter === 'all' || t.status === filter;
@@ -34,32 +35,56 @@ export const EscalationsView: React.FC<EscalationsViewProps> = ({
 
   if (tickets.length === 0) {
     return (
-      <div className="max-w-3xl mx-auto bg-white border border-slate-200 rounded-2xl lg:rounded-xl p-8 sm:p-10 text-center">
-        <h2 className="text-base font-display font-semibold text-slate-900">
-          No Human Escalations Yet
-        </h2>
-        <p className="text-sm text-slate-600 mt-2 max-w-md mx-auto">
-          When a client requests a live manager, reports a billing dispute, or asks something outside the Verified Knowledge Base, the escalation ticket appears here automatically.
-        </p>
-        <button
-          type="button"
-          onClick={onReturnToSimulator}
-          className="mt-5 min-h-[44px] px-5 py-2.5 text-xs font-medium text-white bg-[#075E54] hover:bg-[#064E46] rounded-xl lg:rounded-lg transition-colors"
-        >
-          Test Escalation in Simulator
-        </button>
+      <div className={isFullscreen ? "fixed inset-0 z-50 bg-[#F8FAFC] p-3 md:p-6 flex flex-col overflow-y-auto" : "max-w-3xl mx-auto"}>
+        <div className="bg-white border border-slate-200 rounded-2xl lg:rounded-xl p-8 sm:p-10 text-center">
+          <div className="flex justify-end mb-4">
+            <button
+              type="button"
+              onClick={() => setIsFullscreen(!isFullscreen)}
+              className="p-2 text-slate-600 hover:bg-slate-100 rounded-lg border border-slate-200 transition"
+              title={isFullscreen ? "Exit Fullscreen" : "Expand to Fullscreen"}
+              aria-label={isFullscreen ? "Exit Fullscreen" : "Expand to Fullscreen"}
+            >
+              {isFullscreen ? <Minimize2 className="w-4 h-4 text-[#075E54]" /> : <Maximize2 className="w-4 h-4 text-[#075E54]" />}
+            </button>
+          </div>
+          <h2 className="text-base font-display font-semibold text-slate-900">
+            No Human Escalations Yet
+          </h2>
+          <p className="text-sm text-slate-600 mt-2 max-w-md mx-auto">
+            When a client requests a live manager, reports a billing dispute, or asks something outside the Verified Knowledge Base, the escalation ticket appears here automatically.
+          </p>
+          <button
+            type="button"
+            onClick={onReturnToSimulator}
+            className="mt-5 min-h-[44px] px-5 py-2.5 text-xs font-medium text-white bg-[#075E54] hover:bg-[#064E46] rounded-xl lg:rounded-lg transition-colors"
+          >
+            Test Escalation in Simulator
+          </button>
+        </div>
       </div>
     );
   }
 
   return (
-    <div className="space-y-4">
+    <div className={isFullscreen ? "fixed inset-0 z-50 bg-[#F8FAFC] p-3 md:p-6 flex flex-col overflow-y-auto" : "space-y-4"}>
       {/* Filter & Search Bar (hidden on mobile when inspecting a single ticket) */}
       <div
         className={`bg-white border border-slate-200 rounded-2xl lg:rounded-xl p-3.5 sm:p-4 flex-col sm:flex-row sm:items-center justify-between gap-3 ${
           mobilePane === 'detail' ? 'hidden lg:flex' : 'flex'
         }`}
       >
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setIsFullscreen(!isFullscreen)}
+            className="p-2 text-slate-600 hover:bg-slate-100 rounded-lg border border-slate-200 transition"
+            title={isFullscreen ? "Exit Fullscreen" : "Expand to Fullscreen"}
+            aria-label={isFullscreen ? "Exit Fullscreen" : "Expand to Fullscreen"}
+          >
+            {isFullscreen ? <Minimize2 className="w-4 h-4 text-[#075E54]" /> : <Maximize2 className="w-4 h-4 text-[#075E54]" />}
+          </button>
+        </div>
         <div className="grid grid-cols-3 sm:flex items-center gap-1 p-1 bg-slate-100 rounded-xl sm:rounded-lg sm:w-fit">
           {(['all', 'Pending', 'Resolved'] as const).map((tab) => (
             <button

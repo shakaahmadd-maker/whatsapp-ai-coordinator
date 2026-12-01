@@ -3309,6 +3309,56 @@ app.post('/api/webchat/test-incoming', async (req, res) => {
   res.json({ ok: true, conversation: store.conversations[sessionId] });
 });
 
+// Real-time AI Tutor Chat Room Message endpoint for Tutor Chat Rooms view
+app.post('/api/tutor-chat/message', async (req, res) => {
+  const { roomId, studentName, subject, message, history } = req.body as {
+    roomId?: string;
+    studentName?: string;
+    subject?: string;
+    message?: string;
+    history?: Array<{ role: 'student' | 'tutor'; text: string }>;
+  };
+
+  if (!message?.trim()) {
+    res.status(400).json({ error: 'Message text is required.' });
+    return;
+  }
+
+  try {
+    const chatMessages = (history || []).map((m) => ({
+      id: `msg-${Math.random()}`,
+      role: m.role === 'student' ? ('user' as const) : ('assistant' as const),
+      text: m.text,
+      timestamp: formatTimestamp(),
+    }));
+
+    chatMessages.push({
+      id: `msg-${Math.random()}`,
+      role: 'user',
+      text: message.trim(),
+      timestamp: formatTimestamp(),
+    });
+
+    const lead: LeadProfile = {
+      subject: subject || null,
+      academicLevel: null,
+      goalTimeline: null,
+      language: 'English',
+      qualificationComplete: false,
+    };
+
+    const aiResult = await generateAgentReply(store.config, chatMessages, lead, {
+      chatInstructions: `You are chatting with ${studentName || 'Student'} regarding ${subject || 'their academic task'}. Act strictly as an expert human academic tutor. Never mention Sara and never reveal you are an AI.`,
+    });
+
+    res.json({ reply: aiResult.reply });
+  } catch {
+    res.json({
+      reply: `Please wait for 1 minute, I will get back shortly. If you are genuinely looking for support please let us know.\n\nCreate your account on our official portal today:\n\n👉 *https://university-tutors.com/auth*\n\n┌─────────────────────────────┐\n│  *PORTAL SERVICES:*          │\n│  ✔ Create Requests Instantly │\n│  ✔ Submit Your Tasks Easily  │\n│  ✔ Track Your Task Live      │\n│  ✔ Talk With Tutor Anytime   │\n└─────────────────────────────┘\n\n🔒 *100% Secure & Confidential Platform*`,
+    });
+  }
+});
+
 function sanitizeCsvCell(value: unknown): string {
   const raw = value === null || value === undefined ? '' : String(value);
   const flattened = raw.replace(/\r\n|\r|\n/g, ' ').trim();

@@ -10,6 +10,8 @@ import {
   Globe,
   Smartphone,
   BellOff,
+  Maximize2,
+  Minimize2,
 } from 'lucide-react';
 import type {
   AdminNotificationSettings,
@@ -289,8 +291,10 @@ export const WhatsAppSetupView: React.FC<WhatsAppSetupViewProps> = ({
 
   const verification = status?.lastVerification;
 
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
   return (
-    <div className="max-w-5xl mx-auto space-y-5 sm:space-y-6">
+    <div className={isFullscreen ? "fixed inset-0 z-50 bg-[#F8FAFC] p-3 md:p-6 flex flex-col overflow-y-auto" : "max-w-5xl mx-auto space-y-5 sm:space-y-6"}>
       {/* Section 1: Connection Status & Webhook URL */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 items-start">
         <div className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl lg:rounded-xl p-4 sm:p-6 space-y-5">
@@ -303,7 +307,16 @@ export const WhatsAppSetupView: React.FC<WhatsAppSetupViewProps> = ({
                 Configure your Meta Phone Number ID, verify live Graph API connectivity, and inspect server readiness.
               </p>
             </div>
-            <div className="grid grid-cols-2 sm:flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setIsFullscreen(!isFullscreen)}
+                className="p-2 text-slate-600 hover:bg-slate-100 rounded-lg border border-slate-200 transition"
+                title={isFullscreen ? "Exit Fullscreen" : "Expand to Fullscreen"}
+                aria-label={isFullscreen ? "Exit Fullscreen" : "Expand to Fullscreen"}
+              >
+                {isFullscreen ? <Minimize2 className="w-4 h-4 text-[#075E54]" /> : <Maximize2 className="w-4 h-4 text-[#075E54]" />}
+              </button>
               <button
                 type="button"
                 onClick={() => void onRefreshStatus()}
