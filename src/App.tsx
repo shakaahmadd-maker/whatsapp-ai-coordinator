@@ -24,6 +24,7 @@ import { SimulatorView } from './components/SimulatorView';
 import { KnowledgeBaseView } from './components/KnowledgeBaseView';
 import { EscalationsView } from './components/EscalationsView';
 import { WhatsAppSetupView } from './components/WhatsAppSetupView';
+import { TutorChatSimulator } from './components/TutorChatSimulator';
 import { usePWAInstall } from './hooks/usePWAInstall';
 import { useBrowserPush } from './hooks/useBrowserPush';
 import { DEFAULT_KB_CONFIG } from './utils/promptBuilder';
@@ -50,7 +51,8 @@ type WorkspaceTab =
   | 'simulator'
   | 'knowledge'
   | 'escalations'
-  | 'setup';
+  | 'setup'
+  | 'tutoring';
 
 interface IncomingPopupAlert {
   id: string;
@@ -760,6 +762,17 @@ export default function App() {
             >
               WhatsApp Setup
             </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('tutoring')}
+              className={`py-1 transition-colors whitespace-nowrap shrink-0 border-b-2 ${
+                activeTab === 'tutoring'
+                  ? 'text-slate-900 border-[#075E54]'
+                  : 'border-transparent hover:text-slate-900'
+              }`}
+            >
+              Tutor Chat Rooms
+            </button>
           </nav>
 
           <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
@@ -920,6 +933,10 @@ export default function App() {
             browserPush={browserPush}
             onOpenIOSInstall={() => setIosInstallOpen(true)}
           />
+        )}
+
+        {activeTab === 'tutoring' && (
+          <TutorChatSimulator />
         )}
       </main>
 
