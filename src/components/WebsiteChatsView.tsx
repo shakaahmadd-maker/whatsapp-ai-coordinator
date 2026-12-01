@@ -643,8 +643,8 @@ export const WebsiteChatsView: React.FC<WebsiteChatsViewProps> = ({
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   return (
-    <div className={isFullscreen ? "fixed inset-0 z-50 bg-[#F8FAFC] p-3 md:p-6 flex flex-col overflow-y-auto h-screen w-screen" : ""}>
-      <div className="space-y-4 flex-1 flex flex-col min-h-0">
+    <div className={isFullscreen ? "fixed inset-0 z-50 bg-[#F8FAFC] p-3 md:p-6 flex flex-col h-full w-full overflow-hidden" : ""}>
+      <div className="space-y-4 flex-1 flex flex-col min-h-0 h-full">
         {/* Collapsible Embed Widget Strip (hidden on mobile while viewing an active thread) */}
         <div
           className={`bg-white border border-slate-200 rounded-2xl lg:rounded-xl px-4 sm:px-5 py-3.5 ${
@@ -814,10 +814,10 @@ export const WebsiteChatsView: React.FC<WebsiteChatsViewProps> = ({
             </form>
           </div>
         ) : (
-          <div className={`grid grid-cols-1 lg:grid-cols-12 gap-6 items-start ${isFullscreen ? "flex-1 min-h-0" : ""}`}>
+          <div className={`grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch ${isFullscreen ? "flex-1 min-h-0 h-full" : ""}`}>
             {/* Left Column: Website Visitors */}
             <div
-              className={`lg:col-span-4 bg-white border border-slate-200 rounded-2xl lg:rounded-xl overflow-hidden flex flex-col ${isFullscreen ? "h-full" : ""} ${
+              className={`lg:col-span-4 bg-white border border-slate-200 rounded-2xl lg:rounded-xl overflow-hidden flex flex-col ${isFullscreen ? "h-full flex-1 min-h-0" : ""} ${
                 mobilePane === 'thread' ? 'hidden lg:block' : 'block'
               }`}
             >
@@ -952,7 +952,7 @@ export const WebsiteChatsView: React.FC<WebsiteChatsViewProps> = ({
                 </form>
               )}
 
-              <div className={`divide-y divide-slate-100 ${isFullscreen ? "lg:max-h-[calc(100vh-180px)]" : "lg:max-h-[540px]"} lg:overflow-y-auto`}>
+              <div className={`divide-y divide-slate-100 ${isFullscreen ? "flex-1 min-h-0 overflow-y-auto" : "lg:max-h-[540px] lg:overflow-y-auto"}`}>
                 {filteredConversations.length === 0 ? (
                   <div className="px-4 py-10 text-center text-xs text-slate-500">
                     No website chats match &ldquo;{searchQuery}&rdquo;.
@@ -1058,7 +1058,7 @@ export const WebsiteChatsView: React.FC<WebsiteChatsViewProps> = ({
 
             {/* Right Column: Live Website Thread */}
             <div
-              className={`lg:col-span-8 bg-white border-y sm:border border-slate-200 sm:rounded-xl overflow-hidden flex-col -mx-4 sm:mx-0 ${isFullscreen ? "h-full lg:h-[calc(100vh-120px)]" : "h-[calc(100dvh-56px)] sm:h-[calc(100dvh-96px)] lg:h-[640px]"} ${
+              className={`lg:col-span-8 bg-white border-y sm:border border-slate-200 sm:rounded-xl overflow-hidden flex flex-col -mx-4 sm:mx-0 ${isFullscreen ? "h-full flex-1 min-h-0" : "h-[calc(100dvh-56px)] sm:h-[calc(100dvh-96px)] lg:h-[640px]"} ${
                 mobilePane === 'thread' ? 'flex' : 'hidden lg:flex'
               }`}
             >
